@@ -124,8 +124,8 @@ export const updateClipsLength = (clips: ClipItem[], maxClips: number): ClipItem
 };
 
 /**
- * Shrink the list to a new limit keeping locked clips (spec 15.5): the oldest unlocked
- * clips go first, and locks are re-indexed to the clips they were on. Only when the locked
+ * Shrink the list to a new limit keeping locked clips (spec 15.5): blank slots go before
+ * the oldest unlocked clips, and locks are re-indexed to the clips they were on. Only when the locked
  * clips alone exceed the limit are the oldest of those dropped too. Padding is as
  * updateClipsLength.
  */
@@ -139,6 +139,12 @@ export const shrinkClips = (
     locked: locked[index] === true,
   }));
   let excess = kept.length - maxClips;
+  for (let index = kept.length - 1; index >= 0 && excess > 0; index--) {
+    if (kept[index].clip.content.trim() === '') {
+      kept.splice(index, 1);
+      excess--;
+    }
+  }
   for (let index = kept.length - 1; index >= 0 && excess > 0; index--) {
     if (!kept[index].locked) {
       kept.splice(index, 1);

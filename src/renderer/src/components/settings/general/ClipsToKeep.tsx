@@ -1,7 +1,7 @@
 import classNames from 'classnames';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { StorageStats } from '../../../../../shared/types';
 import { ConfirmDialog } from '../../ConfirmDialog';
-import { useStats } from './stats';
 import { useSetting } from './useSetting';
 import { Row } from './Row';
 import w from '../shell/widgets.module.css';
@@ -37,28 +37,54 @@ export function clipsToKeepLoss(
  */
 export function ClipsToKeep() {
   const { value, set, status } = useSetting('maxClips');
-  const { stats } = useStats();
   const [text, setText] = useState<string | null>(null);
-  const [pending, setPending] = useState<number | null>(null);
+  const [pending, setPending] = useState<{ limit: number; stats: StorageStats } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [statsError, setStatsError] = useState(false);
+  const request = useRef(0);
+
+  useEffect(
+    () => () => {
+      request.current++;
+    },
+    []
+  );
 
   const shown = text ?? String(value);
   const bad = text !== null && parseClipsToKeep(text) === null;
 
-  const commit = () => {
-    if (text === null) return;
+  const commit = async () => {
+    if (text === null || checking) return;
     const next = parseClipsToKeep(text);
     if (next === null) return;
     setText(null);
     if (next === value) return;
-    if (stats && next < stats.clipCount) {
-      setPending(next);
-      return;
+    const sequence = ++request.current;
+    setChecking(true);
+    setStatsError(false);
+    try {
+      const stats = await window.api.storageGetStats();
+      // Closing Settings while the count is loading must not apply a new limit.
+      if (sequence !== request.current) return;
+      if (next < stats.clipCount) {
+        setPending({ limit: next, stats });
+      } else {
+        set(next);
+      }
+    } catch {
+      if (sequence !== request.current) return;
+      setText(String(next));
+      setStatsError(true);
+    } finally {
+      if (sequence === request.current) setChecking(false);
     }
-    set(next);
   };
 
+  const stats = pending?.stats;
   const loss =
-    pending !== null && stats ? clipsToKeepLoss(stats.clipCount, stats.lockedCount, pending) : null;
+    pending !== null
+      ? clipsToKeepLoss(pending.stats.clipCount, pending.stats.lockedCount, pending.limit)
+      : null;
   const total = loss ? loss.unlocked + loss.locked : 0;
 
   return (
@@ -69,11 +95,17 @@ export function ClipsToKeep() {
       status={status}
     >
       {bad && <span className={styles.inlineErr}>15 to 100</span>}
+      {statsError && (
+        <span className={styles.inlineErr} role="alert">
+          Could not check clip count. Try again.
+        </span>
+      )}
       <input
         type="number"
         min={CLIPS_MIN}
         max={CLIPS_MAX}
         value={shown}
+        disabled={checking}
         aria-label="Clips to keep"
         className={classNames(w.input, w.number, { [w.bad]: bad })}
         onChange={(e) => setText(e.target.value)}
@@ -87,7 +119,7 @@ export function ClipsToKeep() {
       <ConfirmDialog
         isOpen={pending !== null}
         type="danger"
-        title={`Keep ${pending} clips?`}
+        title={`Keep ${pending?.limit} clips?`}
         message={
           loss && stats ? (
             <p>
@@ -106,7 +138,7 @@ export function ClipsToKeep() {
         }
         confirmText={`Delete ${total} clips`}
         onConfirm={() => {
-          set(pending as number, { undo: false });
+          if (pending) set(pending.limit, { undo: false });
           setPending(null);
         }}
         onCancel={() => setPending(null)}

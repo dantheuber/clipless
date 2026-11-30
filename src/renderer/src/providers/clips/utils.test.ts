@@ -128,11 +128,54 @@ describe('updateClipsLength', () => {
 describe('shrinkClips', () => {
   const clips = ['a', 'b', 'c', 'd', 'e'].map((c) => createTextClip(c));
 
+  it.each([20, 25, 28])('removes middle blanks before real clips when shrinking to %i', (limit) => {
+    const slots = Array.from({ length: 30 }, (_, index) =>
+      index >= 10 && index < 15 ? createEmptyClip() : createTextClip(`clip-${index}`)
+    );
+    const realClips = slots.filter((clip) => clip.content.trim() !== '');
+
+    const result = shrinkClips(slots, {}, limit);
+
+    expect(result.clips).toHaveLength(limit);
+    expect(result.clips.filter((clip) => clip.content.trim() !== '')).toEqual(
+      realClips.slice(0, limit)
+    );
+    expect(slots).toHaveLength(30);
+    expect(slots.filter((clip) => clip.content !== '')).toHaveLength(25);
+  });
+
   it('drops the oldest unlocked clips first and keeps the locks on their clips', () => {
     const result = shrinkClips(clips, { 1: true, 4: true }, 3);
     expect(result.clips.map((c) => c.content)).toEqual(['a', 'b', 'e']);
     expect(result.locked).toEqual({ 1: true, 2: true });
   });
+
+  it('re-indexes locks after removing blank and whitespace slots and an unlocked clip', () => {
+    const slots = ['a', '', 'b', ' \n\t', 'c', 'd', 'e'].map((c) => createTextClip(c));
+    const locked = { 2: true, 6: true };
+    const result = shrinkClips(slots, locked, 4);
+    expect(result.clips.map((clip) => clip.content)).toEqual(['a', 'b', 'c', 'e']);
+    expect(result.locked).toEqual({ 1: true, 3: true });
+    expect(locked).toEqual({ 2: true, 6: true });
+  });
+
+  it('removes blanks before applying the locked overflow rule', () => {
+    const slots = ['a', '', 'b', 'c', '', 'd', 'e'].map((c) => createTextClip(c));
+    const result = shrinkClips(slots, { 2: true, 3: true, 5: true, 6: true }, 2);
+    expect(result.clips.map((clip) => clip.content)).toEqual(['b', 'c']);
+    expect(result.locked).toEqual({ 1: true });
+  });
+
+  it.each([3, 5])(
+    'leaves middle blanks in place when keeping or growing the limit to %i',
+    (limit) => {
+      const slots = [createTextClip('a'), createEmptyClip(), createTextClip('b')];
+      const result = shrinkClips(slots, { 2: true }, limit);
+      expect(result.clips.slice(0, 3)).toEqual(slots);
+      expect(result.clips).toHaveLength(limit);
+      expect(result.locked).toEqual({ 2: true });
+    }
+  );
 
   it('drops the oldest locked clips only when the locked ones alone exceed the limit', () => {
     const result = shrinkClips(clips, { 1: true, 2: true, 3: true, 4: true }, 2);
