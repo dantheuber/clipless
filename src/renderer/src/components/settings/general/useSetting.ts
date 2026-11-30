@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext } from 'react';
-import type { SettingsApplyResult, UserSettings } from '../../../../../shared/types';
+import type { ClipCounts, SettingsApplyResult, UserSettings } from '../../../../../shared/types';
 
 /**
  * The per-control status model of spec 15.3. Every control on General and Hotkeys owns
@@ -22,6 +22,12 @@ export interface CommitOptions {
   undo?: boolean;
   /** Whether the main process answer counts as success; default result.ok */
   accept?: (result: SettingsApplyResult) => boolean;
+  /**
+   * The clip counts a Clips to keep limit was confirmed against. The clips window applies
+   * the limit only while its live counts still equal them; otherwise the answer carries
+   * clipCounts, nothing is saved, and the control asks again with those.
+   */
+  confirmedClips?: ClipCounts;
 }
 
 export interface SettingsStore {

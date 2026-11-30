@@ -3,22 +3,31 @@ import { render, screen, fireEvent, act, cleanup } from '@testing-library/react'
 import { ClipsToKeep, clipsToKeepLoss, parseClipsToKeep } from './ClipsToKeep';
 import { SettingsProvider } from './SettingsProvider';
 import { StatsProvider } from './stats';
-import type { StorageStats, UserSettings } from '../../../../../shared/types';
+import type { ClipCounts, StorageStats, UserSettings } from '../../../../../shared/types';
+import type { NavigationGuard } from '../shell/navigationGuard';
 import { createEmptyClip, createTextClip, shrinkClips } from '../../../providers/clips/utils';
 
 const api = () => window.api as unknown as Record<string, ReturnType<typeof vi.fn>>;
 const flush = () => act(async () => {});
 
-const mount = async () => {
+const mount = async (onNavigationGuardChange?: (guard: NavigationGuard | null) => void) => {
   render(
     <SettingsProvider>
       <StatsProvider>
-        <ClipsToKeep />
+        <ClipsToKeep onNavigationGuardChange={onNavigationGuardChange} />
       </StatsProvider>
     </SettingsProvider>
   );
   await flush();
 };
+
+const counts = (clipCount: number, lockedCount: number): ClipCounts => ({ clipCount, lockedCount });
+const refusal = (live: ClipCounts) => ({
+  ok: false,
+  failed: [],
+  message: 'the clip count changed',
+  clipCounts: live,
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -85,6 +94,10 @@ describe('ClipsToKeep', () => {
       }
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(api().settingsChanged).toHaveBeenCalledOnce();
+      expect(api().settingsChanged).toHaveBeenCalledWith(
+        expect.objectContaining({ maxClips: limit }),
+        counts(25, 2)
+      );
       const removed = originalClips.filter((clip) => !slots.some((kept) => kept.id === clip.id));
       expect(removed).toHaveLength(promisedLoss);
       expect(slots).toHaveLength(limit);
@@ -106,8 +119,177 @@ describe('ClipsToKeep', () => {
 
     fireEvent.keyDown(input, { key: 'Enter' });
     await flush();
-    expect(api().settingsChanged).toHaveBeenCalledWith(expect.objectContaining({ maxClips: 90 }));
+    expect(api().settingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ maxClips: 90 }),
+      counts(87, 4)
+    );
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('asks again with the live counts when the clips window refuses the limit', async () => {
+    await mount();
+    api().settingsChanged.mockResolvedValueOnce(refusal(counts(88, 4)));
+    const input = screen.getByTestId('clips-to-keep');
+    fireEvent.change(input, { target: { value: '50' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await flush();
+    expect(screen.getByRole('dialog')).toHaveTextContent('You have 87');
+    fireEvent.click(screen.getByText('Delete 37 clips'));
+    await flush();
+
+    // A clip was captured after the saved count was read: nothing was deleted, the dialog
+    // comes back with the live numbers, and the row shows no error
+    expect(api().settingsChanged).toHaveBeenCalledTimes(1);
+    expect(api().settingsChanged).toHaveBeenLastCalledWith(
+      expect.objectContaining({ maxClips: 50 }),
+      counts(87, 4)
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('You have 88');
+    expect(dialog).toHaveTextContent('38 oldest unlocked');
+    expect(screen.getByTestId('status-maxClips')).toBeEmptyDOMElement();
+    expect(input).toHaveValue(100);
+
+    fireEvent.click(screen.getByText('Delete 38 clips'));
+    await flush();
+    expect(api().settingsChanged).toHaveBeenCalledTimes(2);
+    expect(api().settingsChanged).toHaveBeenLastCalledWith(
+      expect.objectContaining({ maxClips: 50 }),
+      counts(88, 4)
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('status-maxClips')).toHaveTextContent('saved');
+    expect(input).toHaveValue(50);
+  });
+
+  it('asks before a limit that the saved count said was safe when the live count is higher', async () => {
+    api().storageGetStats.mockResolvedValue({ clipCount: 20, lockedCount: 0, dataSize: 10 });
+    await mount();
+    api().settingsChanged.mockResolvedValueOnce(refusal(counts(21, 0)));
+    const input = screen.getByTestId('clips-to-keep');
+    fireEvent.change(input, { target: { value: '20' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await flush();
+
+    expect(api().settingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ maxClips: 20 }),
+      counts(20, 0)
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('You have 21');
+    expect(dialog).toHaveTextContent('1 oldest unlocked');
+    fireEvent.click(screen.getByText('Cancel'));
+    await flush();
+    expect(api().settingsChanged).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue(100);
+  });
+
+  it('applies without asking again when the live count no longer needs a dialog', async () => {
+    await mount();
+    api().settingsChanged.mockResolvedValueOnce(refusal(counts(85, 4)));
+    const input = screen.getByTestId('clips-to-keep');
+    fireEvent.change(input, { target: { value: '85' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await flush();
+    fireEvent.click(screen.getByText('Delete 2 clips'));
+    await flush();
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api().settingsChanged).toHaveBeenCalledTimes(2);
+    expect(api().settingsChanged).toHaveBeenLastCalledWith(
+      expect.objectContaining({ maxClips: 85 }),
+      counts(85, 4)
+    );
+    expect(screen.getByTestId('status-maxClips')).toHaveTextContent('saved');
+  });
+
+  it('shows not saved with retry when the clips window does not answer', async () => {
+    await mount();
+    api().settingsChanged.mockResolvedValueOnce({
+      ok: false,
+      failed: [],
+      message: 'the clips window did not answer',
+    });
+    const input = screen.getByTestId('clips-to-keep');
+    fireEvent.change(input, { target: { value: '90' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await flush();
+    expect(screen.getByTestId('status-maxClips')).toHaveTextContent('not saved');
+    expect(input).toHaveValue(100);
+    fireEvent.click(screen.getByText('retry'));
+    await flush();
+    expect(api().settingsChanged).toHaveBeenLastCalledWith(
+      expect.objectContaining({ maxClips: 90 }),
+      counts(87, 4)
+    );
+    expect(input).toHaveValue(90);
+  });
+
+  describe('navigation guard', () => {
+    let guard: NavigationGuard | null = null;
+    const register = (next: NavigationGuard | null) => {
+      guard = next;
+    };
+
+    it('lets a tab change through when nothing is under way', async () => {
+      await mount(register);
+      const go = vi.fn();
+      guard?.(go);
+      expect(go).toHaveBeenCalledOnce();
+    });
+
+    it('holds a tab change until a pending check applies the limit', async () => {
+      await mount(register);
+      let finish!: (stats: StorageStats) => void;
+      api().storageGetStats.mockImplementationOnce(
+        () => new Promise<StorageStats>((resolve) => (finish = resolve))
+      );
+      const input = screen.getByTestId('clips-to-keep');
+      fireEvent.change(input, { target: { value: '90' } });
+      // Clicking a rail tab blurs the input first, then asks to leave
+      fireEvent.blur(input);
+      const go = vi.fn();
+      guard?.(go);
+      expect(go).not.toHaveBeenCalled();
+
+      await act(async () => finish({ clipCount: 87, lockedCount: 4, dataSize: 10 }));
+      await flush();
+      expect(api().settingsChanged).toHaveBeenCalledWith(
+        expect.objectContaining({ maxClips: 90 }),
+        counts(87, 4)
+      );
+      expect(go).toHaveBeenCalledOnce();
+    });
+
+    it('holds a tab change through the confirmation and leaves after the answer', async () => {
+      await mount(register);
+      const input = screen.getByTestId('clips-to-keep');
+      fireEvent.change(input, { target: { value: '50' } });
+      fireEvent.blur(input);
+      const go = vi.fn();
+      guard?.(go);
+      await flush();
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(go).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByText('Cancel'));
+      await flush();
+      expect(go).toHaveBeenCalledOnce();
+      expect(api().settingsChanged).not.toHaveBeenCalled();
+    });
+
+    it('leaves after a failed count check', async () => {
+      await mount(register);
+      api().storageGetStats.mockRejectedValueOnce(new Error('unavailable'));
+      const input = screen.getByTestId('clips-to-keep');
+      fireEvent.change(input, { target: { value: '90' } });
+      fireEvent.blur(input);
+      const go = vi.fn();
+      guard?.(go);
+      await flush();
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      expect(go).toHaveBeenCalledOnce();
+    });
   });
 
   it('ignores a stats response after the control unmounts', async () => {
@@ -134,7 +316,10 @@ describe('ClipsToKeep', () => {
     expect(api().settingsChanged).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: 'Enter' });
     await flush();
-    expect(api().settingsChanged).toHaveBeenCalledWith(expect.objectContaining({ maxClips: 90 }));
+    expect(api().settingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ maxClips: 90 }),
+      counts(87, 4)
+    );
     expect(screen.getByTestId('status-maxClips')).toHaveTextContent('saved');
   });
 
@@ -144,7 +329,10 @@ describe('ClipsToKeep', () => {
     fireEvent.change(input, { target: { value: '95' } });
     fireEvent.blur(input);
     await flush();
-    expect(api().settingsChanged).toHaveBeenCalledWith(expect.objectContaining({ maxClips: 95 }));
+    expect(api().settingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ maxClips: 95 }),
+      counts(87, 4)
+    );
   });
 
   it('shows 15 to 100 in red for an out of range value and does not apply it', async () => {
@@ -176,7 +364,10 @@ describe('ClipsToKeep', () => {
 
     fireEvent.click(screen.getByText('Delete 37 clips'));
     await flush();
-    expect(api().settingsChanged).toHaveBeenCalledWith(expect.objectContaining({ maxClips: 50 }));
+    expect(api().settingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ maxClips: 50 }),
+      counts(87, 4)
+    );
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByText('undo')).toBeNull();
   });

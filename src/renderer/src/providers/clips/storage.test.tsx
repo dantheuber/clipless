@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, cleanup } from '@testing-library/react';
 import { useState } from 'react';
-import type { StoredClip, StoredClipsSnapshot } from '../../../../shared/types';
+import type { ClipsLimitRequest, StoredClip, StoredClipsSnapshot } from '../../../../shared/types';
 import { DEFAULT_MAX_CLIPS } from '../constants';
 import { ClipItem, ClipsLoadError, ClipsSaveError } from './types';
 import { updateClipsLength } from './utils';
@@ -32,6 +32,7 @@ const failed = (): StoredClipsSnapshot => ({
 let storageCleared: (() => void) | null = null;
 let storageReady: (() => void) | null = null;
 let settingsUpdated: ((settings: unknown) => void) | null = null;
+let limitRequested: ((request: ClipsLimitRequest) => void) | null = null;
 let observed: {
   clips: ClipItem[];
   lockedClips: Record<number, boolean>;
@@ -99,6 +100,16 @@ beforeEach(() => {
   api().storageSaveClips.mockReset().mockResolvedValue(true);
   api().storageSaveSettings.mockReset().mockResolvedValue(undefined);
   api().storageGetSettings.mockReset().mockResolvedValue({ maxClips: DEFAULT_MAX_CLIPS });
+  limitRequested = null;
+  api().clipsLimitResult.mockReset().mockResolvedValue(undefined);
+  api()
+    .onClipsLimitRequest.mockReset()
+    .mockImplementation((cb: (request: ClipsLimitRequest) => void) => {
+      limitRequested = cb;
+      return () => {
+        limitRequested = null;
+      };
+    });
   settingsUpdated = null;
   api()
     .onSettingsUpdated.mockReset()
@@ -434,6 +445,63 @@ describe('useClipsStorage settings updates from another window', () => {
 
     expect(observed.maxClips).toBe(DEFAULT_MAX_CLIPS);
     expect(observed.clips).toHaveLength(DEFAULT_MAX_CLIPS);
+  });
+});
+
+describe('useClipsStorage limit requests from Settings', () => {
+  const history = () =>
+    loaded([
+      stored('a', 'one'),
+      stored('b', 'two', true),
+      stored('c', ''),
+      stored('d', 'four'),
+      stored('e', 'five'),
+    ]);
+
+  it('applies a limit whose confirmed counts match the live list and answers applied', async () => {
+    api().storageGetClipsSnapshot.mockResolvedValue(history());
+    mount();
+    await settle();
+
+    await act(async () => {
+      limitRequested?.({ requestId: 7, maxClips: 3, confirmed: { clipCount: 4, lockedCount: 1 } });
+    });
+
+    expect(observed.maxClips).toBe(3);
+    expect(observed.clips.map((c) => c.content)).toEqual(['one', 'two', 'four']);
+    expect(observed.lockedClips).toEqual({ 1: true });
+    expect(api().clipsLimitResult).toHaveBeenCalledWith({
+      requestId: 7,
+      applied: true,
+      counts: { clipCount: 4, lockedCount: 1 },
+    });
+
+    // The relay of the saved setting that follows finds nothing more to remove
+    await act(async () => {
+      settingsUpdated?.({ maxClips: 3 });
+    });
+    expect(observed.clips.map((c) => c.content)).toEqual(['one', 'two', 'four']);
+  });
+
+  it('refuses a limit confirmed against stale counts and answers with the live ones', async () => {
+    api().storageGetClipsSnapshot.mockResolvedValue(history());
+    mount();
+    await settle();
+    const before = observed.clips;
+
+    await act(async () => {
+      // Settings counted the saved snapshot before the newest capture reached it
+      limitRequested?.({ requestId: 8, maxClips: 3, confirmed: { clipCount: 3, lockedCount: 1 } });
+    });
+
+    expect(observed.maxClips).toBe(DEFAULT_MAX_CLIPS);
+    expect(observed.clips).toBe(before);
+    expect(observed.lockedClips).toEqual({ 1: true });
+    expect(api().clipsLimitResult).toHaveBeenCalledWith({
+      requestId: 8,
+      applied: false,
+      counts: { clipCount: 4, lockedCount: 1 },
+    });
   });
 });
 

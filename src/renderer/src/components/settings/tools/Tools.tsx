@@ -4,6 +4,7 @@ import type { BuiltinPattern } from '../../../../../shared/builtinPatterns';
 import { ConfirmDialog } from '../../ConfirmDialog';
 import { useToast } from '../../Toast';
 import { Pane } from '../shell/Pane';
+import type { NavigationGuard } from '../shell/navigationGuard';
 import { ToolsDataProvider } from './ToolsDataProvider';
 import { useToolsData } from './useToolsData';
 import { ListPane, type Selection } from './ListPane';
@@ -29,7 +30,7 @@ type View =
 
 const NEW_KEYS = new Set(['s', 'S']);
 
-export type ToolsNavigationGuard = (go: () => void) => void;
+export type ToolsNavigationGuard = NavigationGuard;
 
 interface ToolsProps {
   onNavigationGuardChange?: (guard: ToolsNavigationGuard | null) => void;

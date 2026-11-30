@@ -1,4 +1,4 @@
-import type { ClipItem } from '../../../../shared/types';
+import type { ClipCounts, ClipItem } from '../../../../shared/types';
 import { detectLanguage, isCode } from '../../utils/languageDetection';
 
 /**
@@ -121,6 +121,22 @@ export const updateClipsLength = (clips: ClipItem[], maxClips: number): ClipItem
   }
 
   return result;
+};
+
+/**
+ * The live counterpart of the saved snapshot's stats (getClipStats in the main process):
+ * how many slots hold a clip, and how many of those are locked. Blank slots count for
+ * neither, so a lock left on one does not inflate the locked count.
+ */
+export const countClips = (clips: ClipItem[], locked: Record<number, boolean>): ClipCounts => {
+  let clipCount = 0;
+  let lockedCount = 0;
+  clips.forEach((clip, index) => {
+    if (clip.content.trim() === '') return;
+    clipCount++;
+    if (locked[index] === true) lockedCount++;
+  });
+  return { clipCount, lockedCount };
 };
 
 /**

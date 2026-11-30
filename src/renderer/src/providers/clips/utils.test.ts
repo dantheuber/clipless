@@ -8,6 +8,7 @@ import {
   createImageClip,
   createBookmarkClip,
   clipText,
+  countClips,
   shrinkClips,
   updateClipsLength,
 } from './utils';
@@ -122,6 +123,17 @@ describe('updateClipsLength', () => {
     const result = updateClipsLength(clips, 1);
     expect(result).toEqual(clips);
     expect(result).not.toBe(clips);
+  });
+});
+
+describe('countClips', () => {
+  it('counts held slots and the locks on them, as the saved snapshot does', () => {
+    const slots = ['a', '', 'b', ' \n', 'c'].map((c) => createTextClip(c));
+    expect(countClips(slots, { 1: true, 2: true, 4: true })).toEqual({
+      clipCount: 3,
+      lockedCount: 2,
+    });
+    expect(countClips([], {})).toEqual({ clipCount: 0, lockedCount: 0 });
   });
 });
 

@@ -18,7 +18,14 @@ import { applyAutoStart } from '../autoStart';
 import { restartApp } from '../app/restart';
 import { openAppPath } from '../app/open-path';
 import { setupTextExportIPC } from './save-text';
-import type { AppPathName, SettingsApplyResult, UserSettings } from '../../shared/types';
+import { reportClipsLimit, requestClipsLimit } from './clips-limit';
+import type {
+  AppPathName,
+  ClipCounts,
+  ClipsLimitResult,
+  SettingsApplyResult,
+  UserSettings,
+} from '../../shared/types';
 
 export function setupMainIPC(): void {
   setupTextExportIPC();
@@ -33,10 +40,32 @@ export function setupMainIPC(): void {
 
   // The one write path for settings: save, apply, re-register the hotkeys, relay to
   // every window, and answer what the OS refused so the row can say "not saved" (15.3).
+  // A Clips to keep change arrives with the counts it was confirmed against; the clips
+  // window applies it against its live list first, and a refusal saves nothing (15.5).
   ipcMain.handle(
     'settings-changed',
-    async (_event, settings: UserSettings): Promise<SettingsApplyResult> => {
+    async (
+      _event,
+      settings: UserSettings,
+      confirmedClips?: ClipCounts
+    ): Promise<SettingsApplyResult> => {
       try {
+        const mainWindow = getMainWindow();
+        if (confirmedClips && mainWindow && !mainWindow.isDestroyed()) {
+          const answer = await requestClipsLimit(mainWindow, settings.maxClips, confirmedClips);
+          if (!answer) {
+            return { ok: false, failed: [], message: 'the clips window did not answer' };
+          }
+          if (!answer.applied) {
+            return {
+              ok: false,
+              failed: [],
+              message: 'the clip count changed',
+              clipCounts: answer.counts,
+            };
+          }
+        }
+
         const previous = await storage.getSettings();
         await storage.saveSettings(settings);
         // Turning Remember position off also forgets the position saved so far
@@ -46,7 +75,6 @@ export function setupMainIPC(): void {
         const autoStartApplied = applyAutoStart(settings.autoStart);
         const autoStartRefused = !autoStartApplied && settings.autoStart !== previous.autoStart;
 
-        const mainWindow = getMainWindow();
         if (mainWindow) {
           await applyWindowSettings(mainWindow);
         }
@@ -80,6 +108,13 @@ export function setupMainIPC(): void {
       }
     }
   );
+
+  // The clips window's answer to a clips-limit-request; only that window may answer
+  ipcMain.handle('clips-limit-result', (event, result: ClipsLimitResult) => {
+    const mainWindow = getMainWindow();
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+    reportClipsLimit(result);
+  });
 
   // Import with replace restarts (15.5); the restart waits for the save queue first
   ipcMain.handle('app-restart', () => restartApp());

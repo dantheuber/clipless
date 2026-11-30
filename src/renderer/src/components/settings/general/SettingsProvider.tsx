@@ -103,13 +103,24 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
       let result: SettingsApplyResult;
       try {
-        result = await window.api.settingsChanged({ ...previous, ...patch });
+        const next = { ...previous, ...patch };
+        result = options.confirmedClips
+          ? await window.api.settingsChanged(next, options.confirmedClips)
+          : await window.api.settingsChanged(next);
       } catch (error) {
         result = { ok: false, failed: [], message: errorText(error) };
       }
 
       const accepted = (options.accept ?? ((r: SettingsApplyResult) => r.ok))(result);
-      if (accepted) {
+      if (!accepted && result.clipCounts) {
+        // The clips window refused a limit because its counts moved: nothing was saved, so
+        // only the control goes back. The caller asks again with the counts in the answer.
+        setSettings({
+          ...(settingsRef.current as UserSettings),
+          ...previousPatch(previous, patch),
+        });
+        mark(keys, null);
+      } else if (accepted) {
         const undo =
           options.undo === false
             ? undefined
