@@ -245,15 +245,37 @@ describe('HotkeyActions', () => {
   });
 
   describe('toggleSearchBar', () => {
-    it('sends toggle-search event', () => {
+    it('brings a visible unfocused window forward and tells the renderer it was unfocused', () => {
+      mockWindow.focus.mockImplementation(() => mockWindow.isFocused.mockReturnValue(true));
+
       actions.toggleSearchBar();
-      expect(mockWindow.webContents.send).toHaveBeenCalledWith('toggle-search');
+
+      expect(mockWindow.show).toHaveBeenCalled();
+      expect(mockWindow.focus).toHaveBeenCalled();
+      expect(mockWindow.webContents.send).toHaveBeenCalledWith('toggle-search', {
+        wasFocused: false,
+      });
+      expect(mockWindow.focus.mock.invocationCallOrder[0]).toBeLessThan(
+        mockWindow.webContents.send.mock.invocationCallOrder[0]
+      );
+    });
+
+    it('tells the renderer when the window was already focused so open search can close', () => {
+      mockWindow.isFocused.mockReturnValue(true);
+      actions.toggleSearchBar();
+      expect(mockWindow.webContents.send).toHaveBeenCalledWith('toggle-search', {
+        wasFocused: true,
+      });
     });
 
     it('shows window if hidden', () => {
       mockWindow.isVisible.mockReturnValue(false);
       actions.toggleSearchBar();
       expect(mockWindow.show).toHaveBeenCalled();
+      expect(mockWindow.focus).toHaveBeenCalled();
+      expect(mockWindow.webContents.send).toHaveBeenCalledWith('toggle-search', {
+        wasFocused: false,
+      });
     });
 
     it('restores minimized window before toggling search', () => {
@@ -261,7 +283,14 @@ describe('HotkeyActions', () => {
       mockWindow.isMinimized.mockReturnValue(true);
       actions.toggleSearchBar();
       expect(mockWindow.restore).toHaveBeenCalled();
-      expect(mockWindow.webContents.send).toHaveBeenCalledWith('toggle-search');
+      expect(mockWindow.show).toHaveBeenCalled();
+      expect(mockWindow.focus).toHaveBeenCalled();
+      expect(mockWindow.restore.mock.invocationCallOrder[0]).toBeLessThan(
+        mockWindow.show.mock.invocationCallOrder[0]
+      );
+      expect(mockWindow.webContents.send).toHaveBeenCalledWith('toggle-search', {
+        wasFocused: false,
+      });
     });
 
     it('does nothing when no window set', () => {
@@ -270,7 +299,7 @@ describe('HotkeyActions', () => {
     });
 
     it('handles error gracefully', () => {
-      mockWindow.isVisible.mockImplementation(() => {
+      mockWindow.isFocused.mockImplementation(() => {
         throw new Error('error');
       });
       expect(() => actions.toggleSearchBar()).not.toThrow();
@@ -301,18 +330,19 @@ describe('HotkeyActions', () => {
   });
 
   describe('toggleSearchBar - macOS', () => {
-    it('calls app.focus on macOS when showing window', () => {
+    it.each([false, true])('calls app.focus on macOS when window visibility is %s', (visible) => {
       const originalPlatform = process.platform;
       Object.defineProperty(process, 'platform', { value: 'darwin', writable: true });
 
-      mockWindow.isVisible.mockReturnValue(false);
+      mockWindow.isVisible.mockReturnValue(visible);
       mockWindow.isMinimized.mockReturnValue(false);
 
-      actions.toggleSearchBar();
-
-      expect(app.focus).toHaveBeenCalled();
-
-      Object.defineProperty(process, 'platform', { value: originalPlatform, writable: true });
+      try {
+        actions.toggleSearchBar();
+        expect(app.focus).toHaveBeenCalled();
+      } finally {
+        Object.defineProperty(process, 'platform', { value: originalPlatform, writable: true });
+      }
     });
   });
 

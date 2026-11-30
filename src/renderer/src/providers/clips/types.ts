@@ -46,6 +46,8 @@ export type ClipsMetaContextType = {
   setSearchTerm: React.Dispatch<React.SetStateAction<string>>;
   setPinnedOnly: React.Dispatch<React.SetStateAction<boolean>>;
   isSearchVisible: boolean;
+  /** Changes when the global hotkey opens or refocuses search, even if already visible */
+  searchFocusRequest: number;
   setIsSearchVisible: React.Dispatch<React.SetStateAction<boolean>>;
   /** Close the bar and clear the filter with it, so an invisible filter cannot persist */
   hideSearch: () => void;

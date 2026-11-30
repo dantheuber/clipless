@@ -156,7 +156,8 @@ const api = {
   groupColoursGet: (): Promise<GroupColours> => electronAPI.ipcRenderer.invoke('group-colours-get'),
   groupColoursSet: (groupColours: GroupColours): Promise<GroupColours> =>
     electronAPI.ipcRenderer.invoke('group-colours-set', groupColours),
-  onToggleSearch: (callback: () => void) => subscribe('toggle-search', () => callback()),
+  onToggleSearch: (callback: (payload: { wasFocused: boolean }) => void) =>
+    subscribe('toggle-search', (payload: { wasFocused: boolean }) => callback(payload)),
   // The quick look hotkey; pending says a clipboard change is on its way (spec 17.3)
   onOpenQuickLook: (callback: (payload: { pending: boolean }) => void) =>
     subscribe('open-quick-look', (payload: { pending: boolean }) => callback(payload)),
