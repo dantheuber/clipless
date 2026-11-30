@@ -18,7 +18,12 @@ import { applyAutoStart } from '../autoStart';
 import { restartApp } from '../app/restart';
 import { openAppPath } from '../app/open-path';
 import { setupTextExportIPC } from './save-text';
-import { limitNeedsClipsWindow, reportClipsLimit, requestClipsLimit } from './clips-limit';
+import {
+  CLIPS_LIMIT_NO_ANSWER,
+  limitNeedsClipsWindow,
+  reportClipsLimit,
+  requestClipsLimit,
+} from './clips-limit';
 import { createSerialQueue } from './serial';
 import type {
   AppPathName,
@@ -69,7 +74,7 @@ export function setupMainIPC(): void {
       ) {
         const answer = await requestClipsLimit(mainWindow, settings.maxClips, confirmedClips);
         if (!answer) {
-          return { ok: false, failed: [], message: 'the clips window did not answer' };
+          return { ok: false, failed: [], message: CLIPS_LIMIT_NO_ANSWER };
         }
         if (!answer.applied) {
           return {

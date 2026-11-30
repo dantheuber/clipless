@@ -12,6 +12,16 @@ export const CLIPS_LIMIT_REPLY_DEADLINE_MS = 5000;
 export const CLIPS_LIMIT_APPLY_MARGIN_MS = 1000;
 
 /**
+ * What Settings shows when the clips window did not answer in time. The limit is not
+ * saved, but the outcome on the clips is not known: the window applies before it answers,
+ * so an answer delayed past the deadline, or a request let through by a backward clock
+ * step, can follow a shrink of the clips the user confirmed. Nothing beyond those is ever
+ * removed.
+ */
+export const CLIPS_LIMIT_NO_ANSWER =
+  'the clips window did not answer in time; if it was only slow, it may still have removed the clips you confirmed';
+
+/**
  * Whether a settings write has to go through the clips window before it is saved: every
  * write that changes the saved limit, and every write that carries confirmed counts. A
  * write that carries no counts but lowers the limit (an undo, or a stale copy of a limit

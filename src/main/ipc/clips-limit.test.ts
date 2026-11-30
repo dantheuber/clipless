@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { BrowserWindow } from 'electron';
 import {
   CLIPS_LIMIT_APPLY_MARGIN_MS,
+  CLIPS_LIMIT_NO_ANSWER,
   CLIPS_LIMIT_REPLY_DEADLINE_MS,
   limitNeedsClipsWindow,
   reportClipsLimit,
@@ -36,6 +37,14 @@ describe('limitNeedsClipsWindow', () => {
 
   it('is false for a write that leaves the limit alone', () => {
     expect(limitNeedsClipsWindow({ maxClips: 20 }, { maxClips: 20 })).toBe(false);
+  });
+});
+
+describe('CLIPS_LIMIT_NO_ANSWER', () => {
+  it('does not claim nothing changed: a slow window may still have applied the limit', () => {
+    // The window applies before it answers, so a late answer (IPC delay, a clock step)
+    // can follow a shrink main has already given up on (#233 review).
+    expect(CLIPS_LIMIT_NO_ANSWER).toMatch(/may still have removed the clips you confirmed/);
   });
 });
 
