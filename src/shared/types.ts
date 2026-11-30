@@ -191,12 +191,15 @@ export interface StorageStats extends ClipCounts {
  * by the save debounce, so the window applies the limit only while its own counts equal
  * `confirmed`, the numbers the user saw, and answers with `clips-limit-result` either way,
  * echoing the id and its live counts. A request without `confirmed` was never shown to the
- * user, so it applies only while it deletes nothing.
+ * user, so it applies only while it deletes nothing. A request the window reaches after
+ * `applyBy` (epoch ms) is not applied: main has stopped waiting for the answer by then and
+ * told Settings the change was not saved.
  */
 export interface ClipsLimitRequest {
   requestId: number;
   maxClips: number;
   confirmed?: ClipCounts;
+  applyBy: number;
 }
 
 export interface ClipsLimitResult {

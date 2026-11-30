@@ -5,6 +5,13 @@ import type { ClipCounts, ClipsLimitResult, UserSettings } from '../../shared/ty
 export const CLIPS_LIMIT_REPLY_DEADLINE_MS = 5000;
 
 /**
+ * How long before that deadline the clips window stops applying a request. A window that
+ * reaches the request later would shrink the list after Settings has already reported the
+ * change unsaved; the margin leaves room for an on-time answer to travel back.
+ */
+export const CLIPS_LIMIT_APPLY_MARGIN_MS = 1000;
+
+/**
  * Whether a settings write has to go through the clips window before it is saved: every
  * write that changes the saved limit, and every write that carries confirmed counts. A
  * write that carries no counts but lowers the limit (an undo, or a stale copy of a limit
@@ -47,7 +54,8 @@ export function requestClipsLimit(
     }, CLIPS_LIMIT_REPLY_DEADLINE_MS);
     pending.set(requestId, { resolve, deadline });
     try {
-      window.webContents.send('clips-limit-request', { requestId, maxClips, confirmed });
+      const applyBy = Date.now() + CLIPS_LIMIT_REPLY_DEADLINE_MS - CLIPS_LIMIT_APPLY_MARGIN_MS;
+      window.webContents.send('clips-limit-request', { requestId, maxClips, confirmed, applyBy });
     } catch (error) {
       clearTimeout(deadline);
       pending.delete(requestId);

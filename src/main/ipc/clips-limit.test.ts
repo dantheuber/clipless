@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { BrowserWindow } from 'electron';
 import {
+  CLIPS_LIMIT_APPLY_MARGIN_MS,
   CLIPS_LIMIT_REPLY_DEADLINE_MS,
   limitNeedsClipsWindow,
   reportClipsLimit,
@@ -45,6 +46,7 @@ describe('requestClipsLimit', () => {
       requestId: expect.any(Number),
       maxClips: 20,
       confirmed,
+      applyBy: Date.now() + CLIPS_LIMIT_REPLY_DEADLINE_MS - CLIPS_LIMIT_APPLY_MARGIN_MS,
     });
     const { requestId } = send.mock.calls[0][1];
     reportClipsLimit({ requestId, applied: false, counts: { clipCount: 26, lockedCount: 2 } });
@@ -61,6 +63,7 @@ describe('requestClipsLimit', () => {
       requestId: expect.any(Number),
       maxClips: 20,
       confirmed: undefined,
+      applyBy: Date.now() + CLIPS_LIMIT_REPLY_DEADLINE_MS - CLIPS_LIMIT_APPLY_MARGIN_MS,
     });
     const { requestId } = send.mock.calls[0][1];
     reportClipsLimit({ requestId, applied: true, counts: { clipCount: 18, lockedCount: 0 } });

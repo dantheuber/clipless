@@ -464,7 +464,12 @@ describe('useClipsStorage limit requests from Settings', () => {
     await settle();
 
     await act(async () => {
-      limitRequested?.({ requestId: 7, maxClips: 3, confirmed: { clipCount: 4, lockedCount: 1 } });
+      limitRequested?.({
+        requestId: 7,
+        maxClips: 3,
+        confirmed: { clipCount: 4, lockedCount: 1 },
+        applyBy: Date.now() + 4000,
+      });
     });
 
     expect(observed.maxClips).toBe(3);
@@ -483,6 +488,32 @@ describe('useClipsStorage limit requests from Settings', () => {
     expect(observed.clips.map((c) => c.content)).toEqual(['one', 'two', 'four']);
   });
 
+  it('ignores a request that arrives after its apply-by time: main has stopped waiting for it', async () => {
+    api().storageGetClipsSnapshot.mockResolvedValue(history());
+    mount();
+    await settle();
+    const before = observed.clips;
+
+    await act(async () => {
+      // The window was busy past main's deadline; Settings already reported the change unsaved
+      limitRequested?.({
+        requestId: 11,
+        maxClips: 3,
+        confirmed: { clipCount: 4, lockedCount: 1 },
+        applyBy: Date.now() - 1,
+      });
+    });
+
+    expect(observed.maxClips).toBe(DEFAULT_MAX_CLIPS);
+    expect(observed.clips).toBe(before);
+    expect(observed.lockedClips).toEqual({ 1: true });
+    expect(api().clipsLimitResult).toHaveBeenCalledWith({
+      requestId: 11,
+      applied: false,
+      counts: { clipCount: 4, lockedCount: 1 },
+    });
+  });
+
   it('refuses a limit confirmed against stale counts and answers with the live ones', async () => {
     api().storageGetClipsSnapshot.mockResolvedValue(history());
     mount();
@@ -491,7 +522,12 @@ describe('useClipsStorage limit requests from Settings', () => {
 
     await act(async () => {
       // Settings counted the saved snapshot before the newest capture reached it
-      limitRequested?.({ requestId: 8, maxClips: 3, confirmed: { clipCount: 3, lockedCount: 1 } });
+      limitRequested?.({
+        requestId: 8,
+        maxClips: 3,
+        confirmed: { clipCount: 3, lockedCount: 1 },
+        applyBy: Date.now() + 4000,
+      });
     });
 
     expect(observed.maxClips).toBe(DEFAULT_MAX_CLIPS);
@@ -510,7 +546,7 @@ describe('useClipsStorage limit requests from Settings', () => {
     await settle();
 
     await act(async () => {
-      limitRequested?.({ requestId: 9, maxClips: 4 });
+      limitRequested?.({ requestId: 9, maxClips: 4, applyBy: Date.now() + 4000 });
     });
 
     expect(observed.maxClips).toBe(4);
@@ -530,7 +566,7 @@ describe('useClipsStorage limit requests from Settings', () => {
 
     await act(async () => {
       // An undo or a stale copy of a limit that was never shown against this count
-      limitRequested?.({ requestId: 10, maxClips: 3 });
+      limitRequested?.({ requestId: 10, maxClips: 3, applyBy: Date.now() + 4000 });
     });
 
     expect(observed.maxClips).toBe(DEFAULT_MAX_CLIPS);

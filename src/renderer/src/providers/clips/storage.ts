@@ -215,15 +215,19 @@ export const useClipsStorage = (
   // confirmed ones the shrink removes exactly what the dialog promised; otherwise nothing
   // changes and Settings gets the live counts to confirm against (15.5). A request without
   // confirmed counts was never shown to the user, so it applies only while it deletes nothing.
+  // A request reached after its applyBy is never applied: main has stopped waiting by then.
   useEffect(() => {
     if (!window.api?.onClipsLimitRequest) return;
 
-    return window.api.onClipsLimitRequest(({ requestId, maxClips: max, confirmed }) => {
+    return window.api.onClipsLimitRequest(({ requestId, maxClips: max, confirmed, applyBy }) => {
       const { clips: current, lockedClips: locks } = latest.current;
       const counts = countClips(current, locks);
-      const applied = confirmed
-        ? counts.clipCount === confirmed.clipCount && counts.lockedCount === confirmed.lockedCount
-        : counts.clipCount <= max;
+      const inTime = Date.now() <= applyBy;
+      const applied =
+        inTime &&
+        (confirmed
+          ? counts.clipCount === confirmed.clipCount && counts.lockedCount === confirmed.lockedCount
+          : counts.clipCount <= max);
       if (applied) {
         const shrunk = shrinkClips(current, locks, max);
         // The settings-updated relay that follows must see the shrunk list, not this render's
