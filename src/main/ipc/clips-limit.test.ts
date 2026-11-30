@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { BrowserWindow } from 'electron';
-import { CLIPS_LIMIT_REPLY_DEADLINE_MS, reportClipsLimit, requestClipsLimit } from './clips-limit';
+import {
+  CLIPS_LIMIT_REPLY_DEADLINE_MS,
+  limitNeedsClipsWindow,
+  reportClipsLimit,
+  requestClipsLimit,
+} from './clips-limit';
 
 const send = vi.fn();
 const window = { webContents: { send } } as unknown as BrowserWindow;
@@ -15,6 +20,22 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe('limitNeedsClipsWindow', () => {
+  it('is true for every write that changes the saved limit, with or without counts', () => {
+    expect(limitNeedsClipsWindow({ maxClips: 21 }, { maxClips: 20 })).toBe(true);
+    expect(limitNeedsClipsWindow({ maxClips: 20 }, { maxClips: 21 })).toBe(true);
+    expect(limitNeedsClipsWindow({ maxClips: 21 }, { maxClips: 20 }, confirmed)).toBe(true);
+  });
+
+  it('is true for a write that carries counts even when the limit reads unchanged', () => {
+    expect(limitNeedsClipsWindow({ maxClips: 20 }, { maxClips: 20 }, confirmed)).toBe(true);
+  });
+
+  it('is false for a write that leaves the limit alone', () => {
+    expect(limitNeedsClipsWindow({ maxClips: 20 }, { maxClips: 20 })).toBe(false);
+  });
 });
 
 describe('requestClipsLimit', () => {
@@ -32,6 +53,18 @@ describe('requestClipsLimit', () => {
       applied: false,
       counts: { clipCount: 26, lockedCount: 2 },
     });
+  });
+
+  it('sends a limit without confirmed counts when the caller has none', async () => {
+    const answer = requestClipsLimit(window, 20);
+    expect(send).toHaveBeenCalledWith('clips-limit-request', {
+      requestId: expect.any(Number),
+      maxClips: 20,
+      confirmed: undefined,
+    });
+    const { requestId } = send.mock.calls[0][1];
+    reportClipsLimit({ requestId, applied: true, counts: { clipCount: 18, lockedCount: 0 } });
+    await expect(answer).resolves.toMatchObject({ applied: true });
   });
 
   it('resolves to null when the window does not answer before the deadline', async () => {

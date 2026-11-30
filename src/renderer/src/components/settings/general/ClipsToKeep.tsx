@@ -37,6 +37,16 @@ interface ClipsToKeepProps {
   onNavigationGuardChange?: (guard: NavigationGuard | null) => void;
 }
 
+/** One change of the limit, from the value it replaces, under way. */
+interface Edit {
+  limit: number;
+  from: number;
+  /** An undo of an earlier change: it is saved without an undo of its own */
+  viaUndo: boolean;
+  /** The request counter when this edit began; a later edit or an unmount cancels it */
+  sequence: number;
+}
+
 /**
  * Clips to keep (15 to 100). Commits on Enter or blur, never on a timer; out of range shows
  * "15 to 100" and does not apply; below the current count it asks once with the numbers.
@@ -46,11 +56,14 @@ interface ClipsToKeepProps {
  * window applies it only while its live counts still equal them. When they differ the
  * answer carries the live counts, nothing has changed, and the decision is made again with
  * those: a new dialog when they call for one.
+ *
+ * Undo and retry are edits too: each reads the count again and asks when the limit it puts
+ * back would delete clips, so no path saves a limit below a count the user never saw.
  */
 export function ClipsToKeep({ onNavigationGuardChange }: ClipsToKeepProps) {
   const { value, set, status } = useSetting('maxClips');
   const [text, setText] = useState<string | null>(null);
-  const [pending, setPending] = useState<{ limit: number; counts: ClipCounts } | null>(null);
+  const [pending, setPending] = useState<{ edit: Edit; counts: ClipCounts } | null>(null);
   const [checking, setChecking] = useState(false);
   const [statsError, setStatsError] = useState(false);
   const request = useRef(0);
@@ -84,55 +97,66 @@ export function ClipsToKeep({ onNavigationGuardChange }: ClipsToKeepProps) {
   };
 
   /** Below the count the limit needs a confirmation with these counts; otherwise it applies now. */
-  const decide = (limit: number, counts: ClipCounts, sequence: number) => {
-    if (limit < counts.clipCount) setPending({ limit, counts });
-    else void apply(limit, counts, false, sequence);
+  const decide = (edit: Edit, counts: ClipCounts) => {
+    if (edit.limit < counts.clipCount) setPending({ edit, counts });
+    else void apply(edit, counts, false);
   };
 
   /** Send the limit with the counts it was decided on; decide again if the live ones differ. */
-  const apply = async (limit: number, counts: ClipCounts, confirmed: boolean, sequence: number) => {
-    const result = await set(limit, {
-      // A confirmed deletion cannot be undone from here
-      undo: confirmed ? false : undefined,
+  const apply = async (edit: Edit, counts: ClipCounts, confirmed: boolean) => {
+    const result = await set(edit.limit, {
+      // A confirmed deletion cannot be undone from here, and an undo offers none of its own.
+      // Undo is a new edit: the count is read again and a limit that would now delete
+      // clips (captured since the increase) is asked about first.
+      undo: confirmed || edit.viaUndo ? false : () => void change(edit.from, edit.limit, true),
+      // Retry is a new edit too: the list may have moved while the clips window was silent,
+      // and the dialog, not a stale confirmation, has to cover what is deleted now.
+      retry: () => void change(edit.limit, edit.from, edit.viaUndo),
       confirmedClips: { clipCount: counts.clipCount, lockedCount: counts.lockedCount },
     });
-    if (sequence !== request.current) return;
-    if (!result.ok && result.clipCounts) decide(limit, result.clipCounts, sequence);
+    if (edit.sequence !== request.current) return;
+    if (!result.ok && result.clipCounts) decide(edit, result.clipCounts);
     else finish();
   };
 
-  const shown = text ?? String(value);
-  const bad = text !== null && parseClipsToKeep(text) === null;
-
-  const commit = async () => {
-    if (text === null || checking) return;
-    const next = parseClipsToKeep(text);
-    if (next === null) return;
-    setText(null);
-    if (next === value) return;
-    const sequence = ++request.current;
+  /** Read the live count for a new limit, then ask or apply. */
+  const change = async (limit: number, from: number, viaUndo: boolean) => {
+    if (busy.current) return;
+    const edit: Edit = { limit, from, viaUndo, sequence: ++request.current };
     busy.current = true;
     setChecking(true);
     setStatsError(false);
     try {
       const stats = await window.api.storageGetStats();
       // Closing Settings while the count is loading must not apply a new limit.
-      if (sequence !== request.current) return;
-      decide(next, stats, sequence);
+      if (edit.sequence !== request.current) return;
+      decide(edit, stats);
     } catch {
-      if (sequence !== request.current) return;
-      setText(String(next));
+      if (edit.sequence !== request.current) return;
+      setText(String(limit));
       setStatsError(true);
       finish();
     } finally {
-      if (sequence === request.current) setChecking(false);
+      if (edit.sequence === request.current) setChecking(false);
     }
+  };
+
+  const shown = text ?? String(value);
+  const bad = text !== null && parseClipsToKeep(text) === null;
+
+  const commit = () => {
+    if (text === null || checking) return;
+    const next = parseClipsToKeep(text);
+    if (next === null) return;
+    setText(null);
+    if (next === value) return;
+    void change(next, value, false);
   };
 
   const counts = pending?.counts;
   const loss =
     pending !== null
-      ? clipsToKeepLoss(pending.counts.clipCount, pending.counts.lockedCount, pending.limit)
+      ? clipsToKeepLoss(pending.counts.clipCount, pending.counts.lockedCount, pending.edit.limit)
       : null;
   const total = loss ? loss.unlocked + loss.locked : 0;
 
@@ -168,7 +192,7 @@ export function ClipsToKeep({ onNavigationGuardChange }: ClipsToKeepProps) {
       <ConfirmDialog
         isOpen={pending !== null}
         type="danger"
-        title={`Keep ${pending?.limit} clips?`}
+        title={`Keep ${pending?.edit.limit} clips?`}
         message={
           loss && counts ? (
             <p>
@@ -187,7 +211,7 @@ export function ClipsToKeep({ onNavigationGuardChange }: ClipsToKeepProps) {
         }
         confirmText={`Delete ${total} clips`}
         onConfirm={() => {
-          if (pending) void apply(pending.limit, pending.counts, true, request.current);
+          if (pending) void apply(pending.edit, pending.counts, true);
           setPending(null);
         }}
         onCancel={() => {

@@ -190,12 +190,13 @@ export interface StorageStats extends ClipCounts {
  * (`clips-limit-request`). The saved snapshot the settings window counted trails that list
  * by the save debounce, so the window applies the limit only while its own counts equal
  * `confirmed`, the numbers the user saw, and answers with `clips-limit-result` either way,
- * echoing the id and its live counts.
+ * echoing the id and its live counts. A request without `confirmed` was never shown to the
+ * user, so it applies only while it deletes nothing.
  */
 export interface ClipsLimitRequest {
   requestId: number;
   maxClips: number;
-  confirmed: ClipCounts;
+  confirmed?: ClipCounts;
 }
 
 export interface ClipsLimitResult {

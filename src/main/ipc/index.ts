@@ -18,7 +18,7 @@ import { applyAutoStart } from '../autoStart';
 import { restartApp } from '../app/restart';
 import { openAppPath } from '../app/open-path';
 import { setupTextExportIPC } from './save-text';
-import { reportClipsLimit, requestClipsLimit } from './clips-limit';
+import { limitNeedsClipsWindow, reportClipsLimit, requestClipsLimit } from './clips-limit';
 import type {
   AppPathName,
   ClipCounts,
@@ -42,6 +42,8 @@ export function setupMainIPC(): void {
   // every window, and answer what the OS refused so the row can say "not saved" (15.3).
   // A Clips to keep change arrives with the counts it was confirmed against; the clips
   // window applies it against its live list first, and a refusal saves nothing (15.5).
+  // A write that changes the limit without counts goes through the window too, and is
+  // saved only when it deletes nothing: no path saves a limit the user did not confirm.
   ipcMain.handle(
     'settings-changed',
     async (
@@ -51,7 +53,12 @@ export function setupMainIPC(): void {
     ): Promise<SettingsApplyResult> => {
       try {
         const mainWindow = getMainWindow();
-        if (confirmedClips && mainWindow && !mainWindow.isDestroyed()) {
+        const previous = await storage.getSettings();
+        if (
+          mainWindow &&
+          !mainWindow.isDestroyed() &&
+          limitNeedsClipsWindow(previous, settings, confirmedClips)
+        ) {
           const answer = await requestClipsLimit(mainWindow, settings.maxClips, confirmedClips);
           if (!answer) {
             return { ok: false, failed: [], message: 'the clips window did not answer' };
@@ -60,13 +67,14 @@ export function setupMainIPC(): void {
             return {
               ok: false,
               failed: [],
-              message: 'the clip count changed',
+              message: confirmedClips
+                ? 'the clip count changed'
+                : 'the limit is below the clip count',
               clipCounts: answer.counts,
             };
           }
         }
 
-        const previous = await storage.getSettings();
         await storage.saveSettings(settings);
         // Turning Remember position off also forgets the position saved so far
         await syncWindowBoundsWithSetting(settings);

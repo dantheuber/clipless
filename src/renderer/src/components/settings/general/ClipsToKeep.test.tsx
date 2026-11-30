@@ -386,6 +386,101 @@ describe('ClipsToKeep', () => {
     expect(input).toHaveValue(100);
   });
 
+  it('undo of an increase reads the count again and asks before deleting a newer clip', async () => {
+    api().storageGetSettings.mockResolvedValue({
+      maxClips: 20,
+      startMinimized: false,
+      autoStart: false,
+    });
+    api().storageGetStats.mockResolvedValue({ clipCount: 20, lockedCount: 0, dataSize: 10 });
+    await mount();
+    const input = screen.getByTestId('clips-to-keep');
+    fireEvent.change(input, { target: { value: '21' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await flush();
+    expect(api().settingsChanged).toHaveBeenLastCalledWith(
+      expect.objectContaining({ maxClips: 21 }),
+      counts(20, 0)
+    );
+    expect(screen.getByTestId('status-maxClips')).toHaveTextContent('saved');
+
+    // A clip was captured since; undo would delete it, so it asks first
+    api().storageGetStats.mockResolvedValue({ clipCount: 21, lockedCount: 0, dataSize: 10 });
+    fireEvent.click(screen.getByText('undo'));
+    await flush();
+    expect(api().settingsChanged).toHaveBeenCalledTimes(1);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Keep 20 clips?');
+    expect(dialog).toHaveTextContent('You have 21');
+    expect(input).toHaveValue(21);
+
+    fireEvent.click(screen.getByText('Delete 1 clips'));
+    await flush();
+    expect(api().settingsChanged).toHaveBeenCalledTimes(2);
+    expect(api().settingsChanged).toHaveBeenLastCalledWith(
+      expect.objectContaining({ maxClips: 20 }),
+      counts(21, 0)
+    );
+    expect(input).toHaveValue(20);
+    expect(screen.getByTestId('status-maxClips')).toHaveTextContent('saved');
+    expect(screen.queryByText('undo')).toBeNull();
+  });
+
+  it('undo of an increase applies at once while the count still allows it', async () => {
+    api().storageGetSettings.mockResolvedValue({
+      maxClips: 20,
+      startMinimized: false,
+      autoStart: false,
+    });
+    api().storageGetStats.mockResolvedValue({ clipCount: 20, lockedCount: 0, dataSize: 10 });
+    await mount();
+    const input = screen.getByTestId('clips-to-keep');
+    fireEvent.change(input, { target: { value: '21' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await flush();
+    fireEvent.click(screen.getByText('undo'));
+    await flush();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api().settingsChanged).toHaveBeenLastCalledWith(
+      expect.objectContaining({ maxClips: 20 }),
+      counts(20, 0)
+    );
+    expect(input).toHaveValue(20);
+    expect(screen.queryByText('undo')).toBeNull();
+  });
+
+  it('retry reads the count again and asks when the list grew past the limit meanwhile', async () => {
+    await mount();
+    api().settingsChanged.mockResolvedValueOnce({
+      ok: false,
+      failed: [],
+      message: 'the clips window did not answer',
+    });
+    const input = screen.getByTestId('clips-to-keep');
+    fireEvent.change(input, { target: { value: '90' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await flush();
+    expect(screen.getByTestId('status-maxClips')).toHaveTextContent('not saved');
+
+    api().storageGetStats.mockResolvedValue({ clipCount: 91, lockedCount: 4, dataSize: 10 });
+    fireEvent.click(screen.getByText('retry'));
+    await flush();
+    // the first write and its rollback only; the dialog comes before any new write
+    expect(api().settingsChanged).toHaveBeenCalledTimes(2);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Keep 90 clips?');
+    expect(dialog).toHaveTextContent('You have 91');
+
+    fireEvent.click(screen.getByText('Delete 1 clips'));
+    await flush();
+    expect(api().settingsChanged).toHaveBeenLastCalledWith(
+      expect.objectContaining({ maxClips: 90 }),
+      counts(91, 4)
+    );
+    expect(input).toHaveValue(90);
+    expect(screen.getByTestId('status-maxClips')).toHaveTextContent('saved');
+  });
+
   it('does nothing when the value did not change', async () => {
     await mount();
     const input = screen.getByTestId('clips-to-keep');

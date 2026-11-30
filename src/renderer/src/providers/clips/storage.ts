@@ -213,15 +213,17 @@ export const useClipsStorage = (
   // and that snapshot trails this list by the save debounce. So the limit is applied here,
   // against the live list, in the same step as the check: while the live counts equal the
   // confirmed ones the shrink removes exactly what the dialog promised; otherwise nothing
-  // changes and Settings gets the live counts to confirm against (15.5).
+  // changes and Settings gets the live counts to confirm against (15.5). A request without
+  // confirmed counts was never shown to the user, so it applies only while it deletes nothing.
   useEffect(() => {
     if (!window.api?.onClipsLimitRequest) return;
 
     return window.api.onClipsLimitRequest(({ requestId, maxClips: max, confirmed }) => {
       const { clips: current, lockedClips: locks } = latest.current;
       const counts = countClips(current, locks);
-      const applied =
-        counts.clipCount === confirmed.clipCount && counts.lockedCount === confirmed.lockedCount;
+      const applied = confirmed
+        ? counts.clipCount === confirmed.clipCount && counts.lockedCount === confirmed.lockedCount
+        : counts.clipCount <= max;
       if (applied) {
         const shrunk = shrinkClips(current, locks, max);
         // The settings-updated relay that follows must see the shrunk list, not this render's

@@ -23,6 +23,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [statuses, setStatuses] = useState<Record<string, RowStatus>>({});
   const settingsRef = useRef<UserSettings | null>(null);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>[]>());
+  // Limits out with the clips window, by key, with the saved value they replace. The
+  // control shows the new limit meanwhile, but another control's write must not carry
+  // it: saved without its check, the settings-updated relay would delete clips (#231).
+  const unconfirmed = useRef(new Map<string, { token: object; saved: unknown }>());
 
   const setSettings = useCallback((next: UserSettings) => {
     settingsRef.current = next;
@@ -88,6 +92,18 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     [clearTimers, mark]
   );
 
+  /** What a write sends: the settings, with any other control's unconfirmed limit put back. */
+  const outgoing = useCallback(
+    (settings: UserSettings, patch: Partial<UserSettings>): UserSettings => {
+      const sent = { ...settings } as Record<string, unknown>;
+      for (const [key, entry] of unconfirmed.current) {
+        if (!(key in patch)) sent[key] = entry.saved;
+      }
+      return sent as unknown as UserSettings;
+    },
+    []
+  );
+
   const commit = useCallback(
     async (
       patch: Partial<UserSettings>,
@@ -101,14 +117,24 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setSettings({ ...previous, ...patch });
       mark(keys, { kind: 'saving' });
 
+      const token = {};
+      if (options.confirmedClips) {
+        for (const key of Object.keys(patch)) {
+          unconfirmed.current.set(key, { token, saved: previous[key as keyof UserSettings] });
+        }
+      }
       let result: SettingsApplyResult;
       try {
-        const next = { ...previous, ...patch };
+        const next = outgoing({ ...previous, ...patch }, patch);
         result = options.confirmedClips
           ? await window.api.settingsChanged(next, options.confirmedClips)
           : await window.api.settingsChanged(next);
       } catch (error) {
         result = { ok: false, failed: [], message: errorText(error) };
+      } finally {
+        for (const [key, entry] of unconfirmed.current) {
+          if (entry.token === token) unconfirmed.current.delete(key);
+        }
       }
 
       const accepted = (options.accept ?? ((r: SettingsApplyResult) => r.ok))(result);
@@ -124,11 +150,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         const undo =
           options.undo === false
             ? undefined
-            : () =>
-                commit(previousPatch(previous, patch), keys, {
-                  undo: false,
-                  accept: options.accept,
-                });
+            : typeof options.undo === 'function'
+              ? options.undo
+              : () =>
+                  commit(previousPatch(previous, patch), keys, {
+                    undo: false,
+                    accept: options.accept,
+                  });
         mark(keys, { kind: 'saved', label: true, undo });
         schedule(keys, SAVED_LABEL_MS, () =>
           mark(keys, undo ? { kind: 'saved', label: false, undo } : null)
@@ -142,16 +170,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           ...previousPatch(previous, patch),
         };
         setSettings(back);
-        window.api.settingsChanged(back).catch(() => {});
+        window.api.settingsChanged(outgoing(back, patch)).catch(() => {});
         mark(keys, {
           kind: 'error',
           message: result.message,
-          retry: () => commit(patch, keys, options),
+          retry: options.retry ?? (() => commit(patch, keys, options)),
         });
       }
       return result;
     },
-    [clearTimers, mark, schedule, setSettings]
+    [clearTimers, mark, outgoing, schedule, setSettings]
   );
 
   const store = useMemo<SettingsStore>(

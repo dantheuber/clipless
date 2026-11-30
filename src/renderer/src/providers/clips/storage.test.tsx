@@ -503,6 +503,44 @@ describe('useClipsStorage limit requests from Settings', () => {
       counts: { clipCount: 4, lockedCount: 1 },
     });
   });
+
+  it('applies a limit without confirmed counts while it deletes nothing', async () => {
+    api().storageGetClipsSnapshot.mockResolvedValue(history());
+    mount();
+    await settle();
+
+    await act(async () => {
+      limitRequested?.({ requestId: 9, maxClips: 4 });
+    });
+
+    expect(observed.maxClips).toBe(4);
+    expect(observed.clips.map((c) => c.content)).toEqual(['one', 'two', 'four', 'five']);
+    expect(api().clipsLimitResult).toHaveBeenCalledWith({
+      requestId: 9,
+      applied: true,
+      counts: { clipCount: 4, lockedCount: 1 },
+    });
+  });
+
+  it('refuses a limit without confirmed counts that would delete clips', async () => {
+    api().storageGetClipsSnapshot.mockResolvedValue(history());
+    mount();
+    await settle();
+    const before = observed.clips;
+
+    await act(async () => {
+      // An undo or a stale copy of a limit that was never shown against this count
+      limitRequested?.({ requestId: 10, maxClips: 3 });
+    });
+
+    expect(observed.maxClips).toBe(DEFAULT_MAX_CLIPS);
+    expect(observed.clips).toBe(before);
+    expect(api().clipsLimitResult).toHaveBeenCalledWith({
+      requestId: 10,
+      applied: false,
+      counts: { clipCount: 4, lockedCount: 1 },
+    });
+  });
 });
 
 describe('useClipsStorage save failures', () => {
