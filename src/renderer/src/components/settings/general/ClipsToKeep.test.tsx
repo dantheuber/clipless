@@ -481,6 +481,92 @@ describe('ClipsToKeep', () => {
     expect(screen.getByTestId('status-maxClips')).toHaveTextContent('saved');
   });
 
+  describe('after a tab change', () => {
+    // General unmounts on a tab change while SettingsProvider keeps the row status, so
+    // the undo and retry links outlive the instance that made them
+    function Host({ shown }: { shown: boolean }) {
+      return (
+        <SettingsProvider>
+          <StatsProvider>{shown && <ClipsToKeep />}</StatsProvider>
+        </SettingsProvider>
+      );
+    }
+
+    it('undo opens the confirmation on the control that is mounted now', async () => {
+      api().storageGetSettings.mockResolvedValue({
+        maxClips: 20,
+        startMinimized: false,
+        autoStart: false,
+      });
+      api().storageGetStats.mockResolvedValue({ clipCount: 20, lockedCount: 0, dataSize: 10 });
+      const { rerender } = render(<Host shown />);
+      await flush();
+      const input = screen.getByTestId('clips-to-keep');
+      fireEvent.change(input, { target: { value: '21' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await flush();
+      expect(screen.getByText('undo')).toBeInTheDocument();
+
+      rerender(<Host shown={false} />);
+      rerender(<Host shown />);
+      await flush();
+      api().storageGetStats.mockResolvedValue({ clipCount: 21, lockedCount: 0, dataSize: 10 });
+      fireEvent.click(screen.getByText('undo'));
+      await flush();
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveTextContent('Keep 20 clips?');
+      expect(dialog).toHaveTextContent('You have 21');
+
+      fireEvent.click(screen.getByText('Delete 1 clips'));
+      await flush();
+      expect(api().settingsChanged).toHaveBeenCalledTimes(2);
+      expect(api().settingsChanged).toHaveBeenLastCalledWith(
+        expect.objectContaining({ maxClips: 20 }),
+        counts(21, 0)
+      );
+      expect(screen.getByTestId('clips-to-keep')).toHaveValue(20);
+    });
+
+    it('retry opens the confirmation on the control that is mounted now, and can be retried again', async () => {
+      api().settingsChanged.mockResolvedValueOnce({
+        ok: false,
+        failed: [],
+        message: 'the clips window did not answer',
+      });
+      const { rerender } = render(<Host shown />);
+      await flush();
+      const input = screen.getByTestId('clips-to-keep');
+      fireEvent.change(input, { target: { value: '90' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await flush();
+      expect(screen.getByTestId('status-maxClips')).toHaveTextContent('not saved');
+
+      rerender(<Host shown={false} />);
+      rerender(<Host shown />);
+      await flush();
+      api().storageGetStats.mockResolvedValue({ clipCount: 91, lockedCount: 4, dataSize: 10 });
+      fireEvent.click(screen.getByText('retry'));
+      await flush();
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveTextContent('Keep 90 clips?');
+      expect(dialog).toHaveTextContent('You have 91');
+
+      // Cancel leaves the row free for another retry
+      fireEvent.click(screen.getByText('Cancel'));
+      await flush();
+      fireEvent.click(screen.getByText('retry'));
+      await flush();
+      expect(screen.getByRole('dialog')).toHaveTextContent('Keep 90 clips?');
+      fireEvent.click(screen.getByText('Delete 1 clips'));
+      await flush();
+      expect(api().settingsChanged).toHaveBeenLastCalledWith(
+        expect.objectContaining({ maxClips: 90 }),
+        counts(91, 4)
+      );
+      expect(screen.getByTestId('status-maxClips')).toHaveTextContent('saved');
+    });
+  });
+
   it('does nothing when the value did not change', async () => {
     await mount();
     const input = screen.getByTestId('clips-to-keep');

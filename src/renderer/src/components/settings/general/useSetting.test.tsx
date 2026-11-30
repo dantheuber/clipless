@@ -324,22 +324,63 @@ describe('SettingsProvider', () => {
       { clipCount: 20, lockedCount: 0 }
     );
 
-    // The toggle saves while the limit waits: it carries the saved limit, not the pending one
+    // The toggle applies at once but its write waits for the limit answer: sent with the
+    // pending limit it would skip the check, sent with the saved one it could put that back
+    // after the main process saved the new one
     fireEvent.click(screen.getByText('alwaysOnTop'));
-    expect(api().settingsChanged).toHaveBeenLastCalledWith({ ...stored, alwaysOnTop: true });
+    await flush();
+    expect(api().settingsChanged).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('status-alwaysOnTop')).toHaveTextContent('saving');
 
-    // A refused toggle rolls back with the saved limit too
-    await act(async () => resolvers[1]({ ok: false, failed: [], message: 'no' }));
-    expect(api().settingsChanged).toHaveBeenLastCalledWith({ ...stored, alwaysOnTop: false });
-
-    // Once the limit is answered, later writes carry it
+    // Once the limit is saved, the waiting write carries it
     await act(async () => resolvers[0]({ ok: true, failed: [] }));
-    fireEvent.click(screen.getByText('startMinimized'));
+    expect(api().settingsChanged).toHaveBeenCalledTimes(2);
     expect(api().settingsChanged).toHaveBeenLastCalledWith({
       ...stored,
       maxClips: 20,
-      startMinimized: true,
+      alwaysOnTop: true,
     });
+    await act(async () => resolvers[1]({ ok: true, failed: [] }));
+    expect(screen.getByTestId('status-alwaysOnTop')).toHaveTextContent('saved');
+  });
+
+  it('a write that waited on a refused limit carries the saved limit, and so does its rollback', async () => {
+    function Limit() {
+      const { set } = useSetting('maxClips');
+      return (
+        <button onClick={() => set(20, { confirmedClips: { clipCount: 20, lockedCount: 0 } })}>
+          limit
+        </button>
+      );
+    }
+    deferSettingsChanged();
+    render(
+      <SettingsProvider>
+        <Shell />
+        <Limit />
+      </SettingsProvider>
+    );
+    await flush();
+    fireEvent.click(screen.getByText('limit'));
+    fireEvent.click(screen.getByText('alwaysOnTop'));
+    await flush();
+    expect(api().settingsChanged).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      resolvers[0]({
+        ok: false,
+        failed: [],
+        message: 'the clip count changed',
+        clipCounts: { clipCount: 21, lockedCount: 0 },
+      })
+    );
+    expect(api().settingsChanged).toHaveBeenCalledTimes(2);
+    expect(api().settingsChanged).toHaveBeenLastCalledWith({ ...stored, alwaysOnTop: true });
+
+    await act(async () => resolvers[1]({ ok: false, failed: [], message: 'no' }));
+    expect(api().settingsChanged).toHaveBeenCalledTimes(3);
+    expect(api().settingsChanged).toHaveBeenLastCalledWith({ ...stored, alwaysOnTop: false });
+    expect(screen.getByTestId('status-alwaysOnTop')).toHaveTextContent('not saved');
   });
 
   it('runs the control own undo and retry when it gives them', async () => {

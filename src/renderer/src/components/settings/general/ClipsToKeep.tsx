@@ -48,6 +48,16 @@ interface Edit {
 }
 
 /**
+ * The change() of the control on screen. The saved status keeps its undo link for five
+ * seconds and a failed one its retry link until retried, in SettingsProvider, which outlives a
+ * tab change; the instance that made them is unmounted by then and a dialog it opened would
+ * go nowhere. The links call whichever instance is mounted when they are clicked.
+ */
+const mounted: { change: ((limit: number, from: number, viaUndo: boolean) => void) | null } = {
+  change: null,
+};
+
+/**
  * Clips to keep (15 to 100). Commits on Enter or blur, never on a timer; out of range shows
  * "15 to 100" and does not apply; below the current count it asks once with the numbers.
  *
@@ -108,10 +118,10 @@ export function ClipsToKeep({ onNavigationGuardChange }: ClipsToKeepProps) {
       // A confirmed deletion cannot be undone from here, and an undo offers none of its own.
       // Undo is a new edit: the count is read again and a limit that would now delete
       // clips (captured since the increase) is asked about first.
-      undo: confirmed || edit.viaUndo ? false : () => void change(edit.from, edit.limit, true),
+      undo: confirmed || edit.viaUndo ? false : () => mounted.change?.(edit.from, edit.limit, true),
       // Retry is a new edit too: the list may have moved while the clips window was silent,
       // and the dialog, not a stale confirmation, has to cover what is deleted now.
-      retry: () => void change(edit.limit, edit.from, edit.viaUndo),
+      retry: () => mounted.change?.(edit.limit, edit.from, edit.viaUndo),
       confirmedClips: { clipCount: counts.clipCount, lockedCount: counts.lockedCount },
     });
     if (edit.sequence !== request.current) return;
@@ -140,6 +150,16 @@ export function ClipsToKeep({ onNavigationGuardChange }: ClipsToKeepProps) {
       if (edit.sequence === request.current) setChecking(false);
     }
   };
+
+  // Every render, so a retained undo or retry link reaches this instance's latest closures
+  useEffect(() => {
+    const current = (limit: number, from: number, viaUndo: boolean) =>
+      void change(limit, from, viaUndo);
+    mounted.change = current;
+    return () => {
+      if (mounted.change === current) mounted.change = null;
+    };
+  });
 
   const shown = text ?? String(value);
   const bad = text !== null && parseClipsToKeep(text) === null;

@@ -31,7 +31,7 @@ export interface CommitOptions {
    * The clip counts a Clips to keep limit was confirmed against. The clips window applies
    * the limit only while its live counts still equal them; otherwise the answer carries
    * clipCounts, nothing is saved, and the control asks again with those. While the answer
-   * is out, other controls' writes carry the saved limit, not this one.
+   * is out, other controls' writes wait for it before they are sent.
    */
   confirmedClips?: ClipCounts;
 }
