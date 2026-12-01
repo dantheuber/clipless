@@ -15,7 +15,8 @@ export const SEARCH_INPUT_ID = 'clip-search-input';
 export const SearchBar: React.FC = () => {
   const { searchTerm, pinnedOnly, filteredClips, clips, imagesNotSearched, isFiltering } =
     useClipsData();
-  const { setSearchTerm, setPinnedOnly, isSearchVisible, hideSearch } = useClipsMeta();
+  const { setSearchTerm, setPinnedOnly, isSearchVisible, searchFocusRequest, hideSearch } =
+    useClipsMeta();
   const { pins } = useClipsPins();
   const { requestRowFocus } = useQuickLook();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -26,7 +27,7 @@ export const SearchBar: React.FC = () => {
     if (isSearchVisible && inputRef.current) {
       inputRef.current.focus();
     }
-  }, [isSearchVisible]);
+  }, [isSearchVisible, searchFocusRequest]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {

@@ -111,24 +111,15 @@ export class HotkeyActions {
   }
 
   /**
-   * Toggle search bar in the main window
+   * Bring the window forward and open search, or toggle it if already focused
    */
   toggleSearchBar(): void {
     if (!this.mainWindow) return;
 
     try {
-      if (!this.mainWindow.isVisible() || this.mainWindow.isMinimized()) {
-        if (this.mainWindow.isMinimized()) {
-          this.mainWindow.restore();
-        }
-        this.mainWindow.show();
-        this.mainWindow.focus();
-        if (process.platform === 'darwin') {
-          app.focus();
-        }
-      }
-
-      this.mainWindow.webContents.send('toggle-search');
+      const wasFocused = this.mainWindow.isFocused();
+      this.showWindow(this.mainWindow);
+      this.mainWindow.webContents.send('toggle-search', { wasFocused });
     } catch (error) {
       console.error('Error toggling search bar:', error);
     }
