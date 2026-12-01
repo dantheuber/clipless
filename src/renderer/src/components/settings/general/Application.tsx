@@ -1,6 +1,7 @@
 import { ClipsToKeep } from './ClipsToKeep';
 import { Panel, Row, ToggleRow } from './Row';
 import { useSetting } from './useSetting';
+import type { NavigationGuard } from '../shell/navigationGuard';
 import w from '../shell/widgets.module.css';
 
 /**
@@ -8,12 +9,16 @@ import w from '../shell/widgets.module.css';
  * Linux, where login items are not managed), Theme, Notifications, Code detection, Language
  * label, Share usage counts.
  */
-export function Application() {
+interface ApplicationProps {
+  onNavigationGuardChange?: (guard: NavigationGuard | null) => void;
+}
+
+export function Application({ onNavigationGuardChange }: ApplicationProps) {
   const theme = useSetting('theme');
   const codeDetection = useSetting('codeDetectionEnabled');
   return (
     <Panel title="Application">
-      <ClipsToKeep />
+      <ClipsToKeep onNavigationGuardChange={onNavigationGuardChange} />
       <ToggleRow
         id="startMinimized"
         label="Start minimized"

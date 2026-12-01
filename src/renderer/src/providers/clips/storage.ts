@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClipItem, ClipsLoadError, ClipsSaveError } from './types';
 import { DEFAULT_MAX_CLIPS } from '../constants';
-import { createEmptyClip, shrinkClips, updateClipsLength } from './utils';
+import { countClips, createEmptyClip, shrinkClips, updateClipsLength } from './utils';
 import { errorText } from '../../utils/errorText';
 import { UserSettings, StoredClip } from '../../../../shared/types';
 
@@ -207,6 +207,39 @@ export const useClipsStorage = (
     };
 
     return window.api.onSettingsUpdated(handleSettingsUpdate);
+  }, [setMaxClips, setClips, setLockedClips]);
+
+  // A Clips to keep change from Settings is confirmed against the saved snapshot's counts,
+  // and that snapshot trails this list by the save debounce. So the limit is applied here,
+  // against the live list, in the same step as the check: while the live counts equal the
+  // confirmed ones the shrink removes exactly what the dialog promised; otherwise nothing
+  // changes and Settings gets the live counts to confirm against (15.5). A request without
+  // confirmed counts was never shown to the user, so it applies only while it deletes nothing.
+  // A request reached after its applyBy is never applied: main has stopped waiting by then.
+  useEffect(() => {
+    if (!window.api?.onClipsLimitRequest) return;
+
+    return window.api.onClipsLimitRequest(({ requestId, maxClips: max, confirmed, applyBy }) => {
+      const { clips: current, lockedClips: locks } = latest.current;
+      const counts = countClips(current, locks);
+      const inTime = Date.now() <= applyBy;
+      const applied =
+        inTime &&
+        (confirmed
+          ? counts.clipCount === confirmed.clipCount && counts.lockedCount === confirmed.lockedCount
+          : counts.clipCount <= max);
+      if (applied) {
+        const shrunk = shrinkClips(current, locks, max);
+        // The settings-updated relay that follows must see the shrunk list, not this render's
+        latest.current = { clips: shrunk.clips, lockedClips: shrunk.locked };
+        setMaxClips(max);
+        setClips(shrunk.clips);
+        setLockedClips(shrunk.locked);
+      }
+      window.api.clipsLimitResult({ requestId, applied, counts }).catch((error) => {
+        console.error('Failed to answer the clip limit request:', error);
+      });
+    });
   }, [setMaxClips, setClips, setLockedClips]);
 
   // Save clips to storage whenever they change

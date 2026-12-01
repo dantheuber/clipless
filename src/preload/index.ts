@@ -3,7 +3,10 @@ import type { AnalyticsFeature } from '../shared/analytics';
 import { electronAPI } from '@electron-toolkit/preload';
 import type {
   BookmarkData,
+  ClipCounts,
   ClipItem,
+  ClipsLimitRequest,
+  ClipsLimitResult,
   UserSettings,
   HotkeySettings,
   StoredClip,
@@ -78,8 +81,14 @@ const api = {
   openSettings: (tab?: string) => electronAPI.ipcRenderer.invoke('open-settings', tab),
   getAutoStartState: (): Promise<boolean | null> =>
     electronAPI.ipcRenderer.invoke('auto-start-get-state'),
-  settingsChanged: (settings: UserSettings): Promise<SettingsApplyResult> =>
-    electronAPI.ipcRenderer.invoke('settings-changed', settings),
+  // confirmed carries the clip counts a Clips to keep limit was confirmed against; the clips
+  // window applies the limit only while they still hold (spec 15.5)
+  settingsChanged: (settings: UserSettings, confirmed?: ClipCounts): Promise<SettingsApplyResult> =>
+    electronAPI.ipcRenderer.invoke('settings-changed', settings, confirmed),
+  onClipsLimitRequest: (callback: (request: ClipsLimitRequest) => void) =>
+    subscribe('clips-limit-request', (request: ClipsLimitRequest) => callback(request)),
+  clipsLimitResult: (result: ClipsLimitResult): Promise<void> =>
+    electronAPI.ipcRenderer.invoke('clips-limit-result', result),
   // Import with replace restarts the app after the save queue drains (spec 15.5)
   restartApp: (): Promise<void> => electronAPI.ipcRenderer.invoke('app-restart'),
   // The About panel's folder links; resolves to the shell's error text, empty on success

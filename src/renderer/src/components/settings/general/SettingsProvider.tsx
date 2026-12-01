@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { SettingsApplyResult, UserSettings } from '../../../../../shared/types';
+import type { ClipCounts, SettingsApplyResult, UserSettings } from '../../../../../shared/types';
 import {
   SAVED_LABEL_MS,
   SettingsContext,
@@ -15,7 +15,9 @@ import { errorText } from '../../../utils/errorText';
  * One load of the settings for the whole window (spec 15.2) and the one write path.
  * A change is applied to the control at once, sent through settings-changed, and put
  * back if the main process says no. No control is ever disabled by another control's
- * save: commits run side by side and each owns only its status keys.
+ * save: commits run side by side and each owns only its status keys. The one exception
+ * is the write itself while a Clips to keep limit is out with the clips window: it is
+ * sent once that limit is answered, so it carries the limit that was actually saved.
  */
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettingsState] = useState<UserSettings | null>(null);
@@ -23,6 +25,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [statuses, setStatuses] = useState<Record<string, RowStatus>>({});
   const settingsRef = useRef<UserSettings | null>(null);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>[]>());
+  // Limits out with the clips window, by key. Another control's write waits for the answer
+  // before it is sent. Sent with the pending limit, it would be saved without the check
+  // and the settings-updated relay would delete clips (#231); sent with the saved limit,
+  // it would put that back after the main process had already saved the new one.
+  const inFlight = useRef(new Map<string, Promise<unknown>>());
 
   const setSettings = useCallback((next: UserSettings) => {
     settingsRef.current = next;
@@ -88,6 +95,25 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     [clearTimers, mark]
   );
 
+  /**
+   * Send the current settings with the patch applied, once every limit transaction on
+   * another key has been answered. The control already shows the patch; only the write
+   * waits, and the answer decides which limit it carries.
+   */
+  const send = useCallback(async (patch: Partial<UserSettings>, confirmedClips?: ClipCounts) => {
+    for (;;) {
+      const waits = [...inFlight.current]
+        .filter(([key]) => !(key in patch))
+        .map(([, answer]) => answer);
+      if (waits.length === 0) break;
+      await Promise.all(waits);
+    }
+    const next = { ...(settingsRef.current as UserSettings), ...patch };
+    return confirmedClips
+      ? window.api.settingsChanged(next, confirmedClips)
+      : window.api.settingsChanged(next);
+  }, []);
+
   const commit = useCallback(
     async (
       patch: Partial<UserSettings>,
@@ -101,23 +127,46 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setSettings({ ...previous, ...patch });
       mark(keys, { kind: 'saving' });
 
+      const answer = send(patch, options.confirmedClips);
+      if (options.confirmedClips) {
+        const settled = answer.then(
+          () => {},
+          () => {}
+        );
+        for (const key of Object.keys(patch)) inFlight.current.set(key, settled);
+        void settled.then(() => {
+          for (const key of Object.keys(patch)) {
+            if (inFlight.current.get(key) === settled) inFlight.current.delete(key);
+          }
+        });
+      }
       let result: SettingsApplyResult;
       try {
-        result = await window.api.settingsChanged({ ...previous, ...patch });
+        result = await answer;
       } catch (error) {
         result = { ok: false, failed: [], message: errorText(error) };
       }
 
       const accepted = (options.accept ?? ((r: SettingsApplyResult) => r.ok))(result);
-      if (accepted) {
+      if (!accepted && result.clipCounts) {
+        // The clips window refused a limit because its counts moved: nothing was saved, so
+        // only the control goes back. The caller asks again with the counts in the answer.
+        setSettings({
+          ...(settingsRef.current as UserSettings),
+          ...previousPatch(previous, patch),
+        });
+        mark(keys, null);
+      } else if (accepted) {
         const undo =
           options.undo === false
             ? undefined
-            : () =>
-                commit(previousPatch(previous, patch), keys, {
-                  undo: false,
-                  accept: options.accept,
-                });
+            : typeof options.undo === 'function'
+              ? options.undo
+              : () =>
+                  commit(previousPatch(previous, patch), keys, {
+                    undo: false,
+                    accept: options.accept,
+                  });
         mark(keys, { kind: 'saved', label: true, undo });
         schedule(keys, SAVED_LABEL_MS, () =>
           mark(keys, undo ? { kind: 'saved', label: false, undo } : null)
@@ -131,16 +180,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           ...previousPatch(previous, patch),
         };
         setSettings(back);
-        window.api.settingsChanged(back).catch(() => {});
+        send(previousPatch(previous, patch)).catch(() => {});
         mark(keys, {
           kind: 'error',
           message: result.message,
-          retry: () => commit(patch, keys, options),
+          retry: options.retry ?? (() => commit(patch, keys, options)),
         });
       }
       return result;
     },
-    [clearTimers, mark, schedule, setSettings]
+    [clearTimers, mark, schedule, send, setSettings]
   );
 
   const store = useMemo<SettingsStore>(

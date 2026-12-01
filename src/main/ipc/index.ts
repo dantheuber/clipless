@@ -18,7 +18,20 @@ import { applyAutoStart } from '../autoStart';
 import { restartApp } from '../app/restart';
 import { openAppPath } from '../app/open-path';
 import { setupTextExportIPC } from './save-text';
-import type { AppPathName, SettingsApplyResult, UserSettings } from '../../shared/types';
+import {
+  CLIPS_LIMIT_NO_ANSWER,
+  limitNeedsClipsWindow,
+  reportClipsLimit,
+  requestClipsLimit,
+} from './clips-limit';
+import { createSerialQueue } from './serial';
+import type {
+  AppPathName,
+  ClipCounts,
+  ClipsLimitResult,
+  SettingsApplyResult,
+  UserSettings,
+} from '../../shared/types';
 
 export function setupMainIPC(): void {
   setupTextExportIPC();
@@ -33,53 +46,95 @@ export function setupMainIPC(): void {
 
   // The one write path for settings: save, apply, re-register the hotkeys, relay to
   // every window, and answer what the OS refused so the row can say "not saved" (15.3).
+  // A Clips to keep change arrives with the counts it was confirmed against; the clips
+  // window applies it against its live list first, and a refusal saves nothing (15.5).
+  // A write that changes the limit without counts goes through the window too, and is
+  // saved only when it deletes nothing: no path saves a limit the user did not confirm.
+  // Writes run one at a time, relay included: a write that read the saved limit before a
+  // later limit change was applied would otherwise save and relay that older limit
+  // afterwards, and the relay would shrink the live list without a dialog (#231).
+  const settingsWrites = createSerialQueue();
   ipcMain.handle(
     'settings-changed',
-    async (_event, settings: UserSettings): Promise<SettingsApplyResult> => {
-      try {
-        const previous = await storage.getSettings();
-        await storage.saveSettings(settings);
-        // Turning Remember position off also forgets the position saved so far
-        await syncWindowBoundsWithSetting(settings);
+    (_event, settings: UserSettings, confirmedClips?: ClipCounts): Promise<SettingsApplyResult> =>
+      settingsWrites(() => applySettingsChange(settings, confirmedClips))
+  );
 
-        // The one expected refusal on General: the OS declining the login item (15.5)
-        const autoStartApplied = applyAutoStart(settings.autoStart);
-        const autoStartRefused = !autoStartApplied && settings.autoStart !== previous.autoStart;
-
-        const mainWindow = getMainWindow();
-        if (mainWindow) {
-          await applyWindowSettings(mainWindow);
+  async function applySettingsChange(
+    settings: UserSettings,
+    confirmedClips?: ClipCounts
+  ): Promise<SettingsApplyResult> {
+    try {
+      const mainWindow = getMainWindow();
+      const previous = await storage.getSettings();
+      if (
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        limitNeedsClipsWindow(previous, settings, confirmedClips)
+      ) {
+        const answer = await requestClipsLimit(mainWindow, settings.maxClips, confirmedClips);
+        if (!answer) {
+          return { ok: false, failed: [], message: CLIPS_LIMIT_NO_ANSWER };
         }
-        applyWindowBackgroundTheme(settings.theme);
-
-        const hotkeys = await hotkeyManager.onSettingsChanged();
-
-        const settingsWindow = getSettingsWindow();
-        if (mainWindow) {
-          mainWindow.webContents.send('settings-updated', settings);
-        }
-        if (settingsWindow) {
-          settingsWindow.webContents.send('settings-updated', settings);
-        }
-
-        if (autoStartRefused) {
+        if (!answer.applied) {
           return {
             ok: false,
-            failed: hotkeys.failed,
-            message: 'the system refused the login item',
+            failed: [],
+            message: confirmedClips
+              ? 'the clip count changed'
+              : 'the limit is below the clip count',
+            clipCounts: answer.counts,
           };
         }
-        return { ok: hotkeys.ok, failed: hotkeys.failed };
-      } catch (error) {
-        console.error('Failed to save settings:', error);
+      }
+
+      await storage.saveSettings(settings);
+      // Turning Remember position off also forgets the position saved so far
+      await syncWindowBoundsWithSetting(settings);
+
+      // The one expected refusal on General: the OS declining the login item (15.5)
+      const autoStartApplied = applyAutoStart(settings.autoStart);
+      const autoStartRefused = !autoStartApplied && settings.autoStart !== previous.autoStart;
+
+      if (mainWindow) {
+        await applyWindowSettings(mainWindow);
+      }
+      applyWindowBackgroundTheme(settings.theme);
+
+      const hotkeys = await hotkeyManager.onSettingsChanged();
+
+      const settingsWindow = getSettingsWindow();
+      if (mainWindow) {
+        mainWindow.webContents.send('settings-updated', settings);
+      }
+      if (settingsWindow) {
+        settingsWindow.webContents.send('settings-updated', settings);
+      }
+
+      if (autoStartRefused) {
         return {
           ok: false,
-          failed: [],
-          message: error instanceof Error ? error.message : String(error),
+          failed: hotkeys.failed,
+          message: 'the system refused the login item',
         };
       }
+      return { ok: hotkeys.ok, failed: hotkeys.failed };
+    } catch (error) {
+      console.error('Failed to save settings:', error);
+      return {
+        ok: false,
+        failed: [],
+        message: error instanceof Error ? error.message : String(error),
+      };
     }
-  );
+  }
+
+  // The clips window's answer to a clips-limit-request; only that window may answer
+  ipcMain.handle('clips-limit-result', (event, result: ClipsLimitResult) => {
+    const mainWindow = getMainWindow();
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+    reportClipsLimit(result);
+  });
 
   // Import with replace restarts (15.5); the restart waits for the save queue first
   ipcMain.handle('app-restart', () => restartApp());

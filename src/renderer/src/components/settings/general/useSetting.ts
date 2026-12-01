@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext } from 'react';
-import type { SettingsApplyResult, UserSettings } from '../../../../../shared/types';
+import type { ClipCounts, SettingsApplyResult, UserSettings } from '../../../../../shared/types';
 
 /**
  * The per-control status model of spec 15.3. Every control on General and Hotkeys owns
@@ -18,10 +18,22 @@ export type RowStatus =
   | { kind: 'error'; retry: () => void; message?: string };
 
 export interface CommitOptions {
-  /** Offer undo on the saved status; default true. Undo and retry commit without it. */
-  undo?: boolean;
+  /**
+   * The undo on the saved status: false for none, a function for the control's own undo,
+   * default true for a plain write of the previous value. The default undo offers no undo.
+   */
+  undo?: boolean | (() => void);
+  /** What the retry link on a failed save runs; default: the same commit again */
+  retry?: () => void;
   /** Whether the main process answer counts as success; default result.ok */
   accept?: (result: SettingsApplyResult) => boolean;
+  /**
+   * The clip counts a Clips to keep limit was confirmed against. The clips window applies
+   * the limit only while its live counts still equal them; otherwise the answer carries
+   * clipCounts, nothing is saved, and the control asks again with those. While the answer
+   * is out, other controls' writes wait for it before they are sent.
+   */
+  confirmedClips?: ClipCounts;
 }
 
 export interface SettingsStore {
