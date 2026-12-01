@@ -1,6 +1,6 @@
 {
   "name": "clipless",
-  "version": "2.6.22",
+  "version": "2.6.23",
   "description": "A Clipboard manager for busy people",
   "main": "./out/main/index.js",
   "author": "Daniel Essig",
