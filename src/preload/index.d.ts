@@ -102,7 +102,7 @@ declare global {
       // Group colours
       groupColoursGet: () => Promise<GroupColours>;
       groupColoursSet: (groupColours: GroupColours) => Promise<GroupColours>;
-      onToggleSearch: (callback: () => void) => () => void;
+      onToggleSearch: (callback: (payload: { wasFocused: boolean }) => void) => () => void;
       onOpenQuickLook: (callback: (payload: { pending: boolean }) => void) => () => void;
     };
   }
