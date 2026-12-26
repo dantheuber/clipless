@@ -1,6 +1,6 @@
 {
   "name": "clipless",
-  "version": "2.6.22",
+  "version": "2.6.23",
   "description": "A Clipboard manager for busy people",
   "main": "./out/main/index.js",
   "author": "Daniel Essig",
@@ -84,6 +84,7 @@
       "@electron/get": "^5.0.0"
     },
     "minimatch@^10.2.5": "^11.0.1",
-    "minimatch@^9.0.3": "^11.0.1"
+    "minimatch@^9.0.3": "^11.0.1",
+    "tar": "^8.0.0"
   }
 }
