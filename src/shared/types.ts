@@ -170,12 +170,42 @@ export interface StoredClipsSnapshot {
 }
 
 /**
- * Storage statistics
+ * How many slots hold a clip and how many of those are locked (spec 15.5). Settings reads
+ * them from the saved snapshot; the clips window counts its live list.
  */
-export interface StorageStats {
+export interface ClipCounts {
   clipCount: number;
   lockedCount: number;
+}
+
+/**
+ * Storage statistics
+ */
+export interface StorageStats extends ClipCounts {
   dataSize: number;
+}
+
+/**
+ * The clips window is asked to apply a new Clips to keep limit against its live list
+ * (`clips-limit-request`). The saved snapshot the settings window counted trails that list
+ * by the save debounce, so the window applies the limit only while its own counts equal
+ * `confirmed`, the numbers the user saw, and answers with `clips-limit-result` either way,
+ * echoing the id and its live counts. A request without `confirmed` was never shown to the
+ * user, so it applies only while it deletes nothing. A request the window reaches after
+ * `applyBy` (epoch ms) is not applied: main has stopped waiting for the answer by then and
+ * told Settings the change was not saved.
+ */
+export interface ClipsLimitRequest {
+  requestId: number;
+  maxClips: number;
+  confirmed?: ClipCounts;
+  applyBy: number;
+}
+
+export interface ClipsLimitResult {
+  requestId: number;
+  applied: boolean;
+  counts: ClipCounts;
 }
 
 /**
@@ -304,12 +334,15 @@ export interface AnalyticsPreference {
  * What the main process answers to settings-changed. ok means the write landed and every
  * enabled shortcut registered. failed lists the accelerators the OS refused, so the
  * Hotkeys tab can say "not saved" on the right row. message says why ok is false when
- * no accelerator failed: the write itself, or the OS refusing the login item.
+ * no accelerator failed: the write itself, or the OS refusing the login item. clipCounts
+ * is set when the clips window refused a Clips to keep limit because its live counts differ
+ * from the confirmed ones: nothing was saved, and these are the counts to confirm against.
  */
 export interface SettingsApplyResult {
   ok: boolean;
   failed: string[];
   message?: string;
+  clipCounts?: ClipCounts;
 }
 
 /**

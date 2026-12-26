@@ -301,6 +301,125 @@ describe('SettingsProvider', () => {
     expect(api().settingsChanged).not.toHaveBeenCalled();
   });
 
+  it('keeps a limit still out with the clips window out of another control writes', async () => {
+    function Limit() {
+      const { set } = useSetting('maxClips');
+      return (
+        <button onClick={() => set(20, { confirmedClips: { clipCount: 20, lockedCount: 0 } })}>
+          limit
+        </button>
+      );
+    }
+    deferSettingsChanged();
+    render(
+      <SettingsProvider>
+        <Shell />
+        <Limit />
+      </SettingsProvider>
+    );
+    await flush();
+    fireEvent.click(screen.getByText('limit'));
+    expect(api().settingsChanged).toHaveBeenLastCalledWith(
+      { ...stored, maxClips: 20 },
+      { clipCount: 20, lockedCount: 0 }
+    );
+
+    // The toggle applies at once but its write waits for the limit answer: sent with the
+    // pending limit it would skip the check, sent with the saved one it could put that back
+    // after the main process saved the new one
+    fireEvent.click(screen.getByText('alwaysOnTop'));
+    await flush();
+    expect(api().settingsChanged).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('status-alwaysOnTop')).toHaveTextContent('saving');
+
+    // Once the limit is saved, the waiting write carries it
+    await act(async () => resolvers[0]({ ok: true, failed: [] }));
+    expect(api().settingsChanged).toHaveBeenCalledTimes(2);
+    expect(api().settingsChanged).toHaveBeenLastCalledWith({
+      ...stored,
+      maxClips: 20,
+      alwaysOnTop: true,
+    });
+    await act(async () => resolvers[1]({ ok: true, failed: [] }));
+    expect(screen.getByTestId('status-alwaysOnTop')).toHaveTextContent('saved');
+  });
+
+  it('a write that waited on a refused limit carries the saved limit, and so does its rollback', async () => {
+    function Limit() {
+      const { set } = useSetting('maxClips');
+      return (
+        <button onClick={() => set(20, { confirmedClips: { clipCount: 20, lockedCount: 0 } })}>
+          limit
+        </button>
+      );
+    }
+    deferSettingsChanged();
+    render(
+      <SettingsProvider>
+        <Shell />
+        <Limit />
+      </SettingsProvider>
+    );
+    await flush();
+    fireEvent.click(screen.getByText('limit'));
+    fireEvent.click(screen.getByText('alwaysOnTop'));
+    await flush();
+    expect(api().settingsChanged).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      resolvers[0]({
+        ok: false,
+        failed: [],
+        message: 'the clip count changed',
+        clipCounts: { clipCount: 21, lockedCount: 0 },
+      })
+    );
+    expect(api().settingsChanged).toHaveBeenCalledTimes(2);
+    expect(api().settingsChanged).toHaveBeenLastCalledWith({ ...stored, alwaysOnTop: true });
+
+    await act(async () => resolvers[1]({ ok: false, failed: [], message: 'no' }));
+    expect(api().settingsChanged).toHaveBeenCalledTimes(3);
+    expect(api().settingsChanged).toHaveBeenLastCalledWith({ ...stored, alwaysOnTop: false });
+    expect(screen.getByTestId('status-alwaysOnTop')).toHaveTextContent('not saved');
+  });
+
+  it('runs the control own undo and retry when it gives them', async () => {
+    const undo = vi.fn();
+    const retry = vi.fn();
+    function Custom() {
+      const { commit, statuses } = useSettingsStore();
+      const status = statuses.maxClips;
+      return (
+        <>
+          <button onClick={() => commit({ maxClips: 60 }, ['maxClips'], { undo, retry })}>
+            go
+          </button>
+          {status?.kind === 'saved' && status.undo && <button onClick={status.undo}>undo</button>}
+          {status?.kind === 'error' && <button onClick={status.retry}>retry</button>}
+        </>
+      );
+    }
+    render(
+      <SettingsProvider>
+        <Custom />
+      </SettingsProvider>
+    );
+    await flush();
+    fireEvent.click(screen.getByText('go'));
+    await flush();
+    fireEvent.click(screen.getByText('undo'));
+    expect(undo).toHaveBeenCalledOnce();
+    expect(api().settingsChanged).toHaveBeenCalledTimes(1);
+
+    api().settingsChanged.mockResolvedValueOnce({ ok: false, failed: [], message: 'no' });
+    fireEvent.click(screen.getByText('go'));
+    await flush();
+    fireEvent.click(screen.getByText('retry'));
+    expect(retry).toHaveBeenCalledOnce();
+    // the write and its rollback, and nothing for the retry
+    expect(api().settingsChanged).toHaveBeenCalledTimes(3);
+  });
+
   it('useSetting throws outside the provider', () => {
     expect(() => render(<Row name="autoStart" />)).toThrow(/within SettingsProvider/);
   });

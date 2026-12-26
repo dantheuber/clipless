@@ -1,5 +1,6 @@
 import { useToast } from '../../Toast';
 import { Pane } from '../shell/Pane';
+import type { NavigationGuard } from '../shell/navigationGuard';
 import { Footer } from '../shell/Footer';
 import { StatsProvider } from './stats';
 import { Application } from './Application';
@@ -33,7 +34,12 @@ export async function exportData(toast: ReturnType<typeof useToast>): Promise<bo
  * General (spec 15.4): Application beside Window and Privacy, three panels across the bottom, and
  * the rare data actions as footer links. Every control applies as it is changed.
  */
-export function General() {
+interface GeneralProps {
+  /** Registers the guard that holds a tab change while Clips to keep is mid-commit */
+  onNavigationGuardChange?: (guard: NavigationGuard | null) => void;
+}
+
+export function General({ onNavigationGuardChange }: GeneralProps) {
   const toast = useToast();
 
   const exportBackup = () => exportData(toast);
@@ -58,7 +64,7 @@ export function General() {
         }
       >
         <div className={styles.grid2} data-testid="general-grid">
-          <Application />
+          <Application onNavigationGuardChange={onNavigationGuardChange} />
           <div className={styles.windowAndPrivacy}>
             <Window />
             <Privacy />

@@ -92,6 +92,8 @@ const createMockApi = () => ({
   onClipboardChanged: vi.fn().mockReturnValue(() => {}),
   quickClipCopyResult: vi.fn().mockResolvedValue(undefined),
   onCopyQuickClip: vi.fn().mockReturnValue(() => {}),
+  onClipsLimitRequest: vi.fn().mockReturnValue(() => {}),
+  clipsLimitResult: vi.fn().mockResolvedValue(undefined),
   onStorageReady: vi.fn().mockReturnValue(() => {}),
   onStorageCleared: vi.fn().mockReturnValue(() => {}),
   startClipboardMonitoring: vi.fn().mockResolvedValue(true),
