@@ -1,9 +1,18 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, renderHook, screen, act, cleanup, waitFor } from '@testing-library/react';
+import {
+  render,
+  renderHook,
+  screen,
+  act,
+  cleanup,
+  waitFor,
+  fireEvent,
+} from '@testing-library/react';
 import type { StoredClipsSnapshot } from '../../../../shared/types';
 import { ToastContext, ToastProvider, type ToastFn } from '../../components/Toast';
 import { LanguageDetectionProvider } from '../languageDetection';
 import { ScanIndexProvider } from '../scan';
+import { SearchBar } from '../../components/SearchBar';
 import {
   ClipsProvider,
   useClipsActions,
@@ -38,14 +47,12 @@ function Probe() {
   );
 }
 
-const mount = () =>
+const mount = (children: React.ReactNode = <Probe />) =>
   render(
     <ToastProvider>
       <LanguageDetectionProvider>
         <ScanIndexProvider>
-          <ClipsProvider>
-            <Probe />
-          </ClipsProvider>
+          <ClipsProvider>{children}</ClipsProvider>
         </ScanIndexProvider>
       </LanguageDetectionProvider>
     </ToastProvider>
@@ -72,6 +79,67 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe('ClipsProvider search hotkey', () => {
+  let toggleSearch: (payload: { wasFocused: boolean }) => void;
+
+  function SearchProbe() {
+    const { setIsSearchVisible, setPinnedOnly } = useClipsMeta();
+    const { searchTerm, pinnedOnly } = useClipsData();
+    return (
+      <>
+        <SearchBar />
+        <button
+          onClick={() => {
+            setIsSearchVisible(true);
+            setPinnedOnly(true);
+          }}
+        >
+          Prepare search
+        </button>
+        <output data-testid="search-state">{JSON.stringify({ searchTerm, pinnedOnly })}</output>
+      </>
+    );
+  }
+
+  beforeEach(async () => {
+    api().onToggleSearch.mockImplementation((callback: typeof toggleSearch) => {
+      toggleSearch = callback;
+      return () => {};
+    });
+    mount(<SearchProbe />);
+    await act(async () => {});
+  });
+
+  it.each([false, true])('opens and focuses closed search when wasFocused is %s', (wasFocused) => {
+    act(() => toggleSearch({ wasFocused }));
+    expect(screen.getByRole('textbox', { name: 'Filter clips' })).toHaveFocus();
+  });
+
+  it('keeps existing search filters and focuses the input when returning from another app', () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare search' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'back' } });
+    screen.getByRole('button', { name: 'Prepare search' }).focus();
+
+    act(() => toggleSearch({ wasFocused: false }));
+
+    expect(screen.getByRole('textbox')).toHaveValue('back');
+    expect(screen.getByRole('textbox')).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'pinned' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('dismisses open search and clears its filters when the window was already focused', () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare search' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'back' } });
+
+    act(() => toggleSearch({ wasFocused: true }));
+
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByTestId('search-state')).toHaveTextContent(
+      JSON.stringify({ searchTerm: '', pinnedOnly: false })
+    );
+  });
 });
 
 describe('ClipsProvider load error', () => {

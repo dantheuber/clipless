@@ -124,6 +124,7 @@ export function ClipsProvider({ children }: { children: React.ReactNode }) {
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [pinnedOnly, setPinnedOnly] = useState<boolean>(false);
   const [isSearchVisible, setIsSearchVisible] = useState<boolean>(false);
+  const [searchFocusRequest, setSearchFocusRequest] = useState(0);
 
   // Pins and the reader (spec 17.1)
   const [pins, setPinMap] = useState<PinMap>(EMPTY_PINS);
@@ -247,15 +248,17 @@ export function ClipsProvider({ children }: { children: React.ReactNode }) {
     setPinnedOnly(false);
   }, []);
 
-  const toggleSearch = useCallback(() => {
-    setIsSearchVisible((prev) => {
-      if (prev) {
-        setSearchTerm('');
-        setPinnedOnly(false);
+  const toggleSearch = useCallback(
+    ({ wasFocused }: { wasFocused: boolean }) => {
+      if (wasFocused && isSearchVisible) {
+        hideSearch();
+      } else {
+        setIsSearchVisible(true);
+        setSearchFocusRequest((request) => request + 1);
       }
-      return !prev;
-    });
-  }, []);
+    },
+    [isSearchVisible, hideSearch]
+  );
 
   useEffect(() => {
     if (!window.api?.onToggleSearch) return;
@@ -455,12 +458,13 @@ export function ClipsProvider({ children }: { children: React.ReactNode }) {
       setSearchTerm,
       setPinnedOnly,
       isSearchVisible,
+      searchFocusRequest,
       setIsSearchVisible,
       hideSearch,
       loadError,
       saveError,
     }),
-    [clipCopyId, maxClips, isSearchVisible, hideSearch, loadError, saveError]
+    [clipCopyId, maxClips, isSearchVisible, searchFocusRequest, hideSearch, loadError, saveError]
   );
 
   const pinsValue = useMemo(
