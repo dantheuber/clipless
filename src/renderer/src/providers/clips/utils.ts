@@ -1,4 +1,4 @@
-import type { ClipItem } from '../../../../shared/types';
+import type { ClipCounts, ClipItem } from '../../../../shared/types';
 import { detectLanguage, isCode } from '../../utils/languageDetection';
 
 /**
@@ -124,8 +124,24 @@ export const updateClipsLength = (clips: ClipItem[], maxClips: number): ClipItem
 };
 
 /**
- * Shrink the list to a new limit keeping locked clips (spec 15.5): the oldest unlocked
- * clips go first, and locks are re-indexed to the clips they were on. Only when the locked
+ * The live counterpart of the saved snapshot's stats (getClipStats in the main process):
+ * how many slots hold a clip, and how many of those are locked. Blank slots count for
+ * neither, so a lock left on one does not inflate the locked count.
+ */
+export const countClips = (clips: ClipItem[], locked: Record<number, boolean>): ClipCounts => {
+  let clipCount = 0;
+  let lockedCount = 0;
+  clips.forEach((clip, index) => {
+    if (clip.content.trim() === '') return;
+    clipCount++;
+    if (locked[index] === true) lockedCount++;
+  });
+  return { clipCount, lockedCount };
+};
+
+/**
+ * Shrink the list to a new limit keeping locked clips (spec 15.5): blank slots go before
+ * the oldest unlocked clips, and locks are re-indexed to the clips they were on. Only when the locked
  * clips alone exceed the limit are the oldest of those dropped too. Padding is as
  * updateClipsLength.
  */
@@ -139,6 +155,12 @@ export const shrinkClips = (
     locked: locked[index] === true,
   }));
   let excess = kept.length - maxClips;
+  for (let index = kept.length - 1; index >= 0 && excess > 0; index--) {
+    if (kept[index].clip.content.trim() === '') {
+      kept.splice(index, 1);
+      excess--;
+    }
+  }
   for (let index = kept.length - 1; index >= 0 && excess > 0; index--) {
     if (!kept[index].locked) {
       kept.splice(index, 1);

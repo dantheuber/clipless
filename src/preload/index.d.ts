@@ -2,7 +2,10 @@ import { ElectronAPI } from '@electron-toolkit/preload';
 import type { AnalyticsFeature } from '../shared/analytics';
 import type {
   AnalyticsPreference,
+  ClipCounts,
   ClipItem,
+  ClipsLimitRequest,
+  ClipsLimitResult,
   AppPathName,
   GroupColours,
   HotkeySettings,
@@ -48,7 +51,12 @@ declare global {
       quickClipCopyResult: (result: QuickClipCopyResult) => Promise<void>;
       openSettings: (tab?: string) => Promise<void>;
       getAutoStartState: () => Promise<boolean | null>;
-      settingsChanged: (settings: UserSettings) => Promise<SettingsApplyResult>;
+      settingsChanged: (
+        settings: UserSettings,
+        confirmed?: ClipCounts
+      ) => Promise<SettingsApplyResult>;
+      onClipsLimitRequest: (callback: (request: ClipsLimitRequest) => void) => () => void;
+      clipsLimitResult: (result: ClipsLimitResult) => Promise<void>;
       restartApp: () => Promise<void>;
       openAppPath: (name: AppPathName) => Promise<string>;
       onSettingsUpdated: (callback: (settings: UserSettings) => void) => () => void;
