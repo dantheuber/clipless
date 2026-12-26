@@ -45,7 +45,7 @@
     "electron-updater": "^6.3.9",
     "htmlparser2": "^12.0.0",
     "refractor": "^5.0.0",
-    "sanitize-html": "^2.17.7",
+    "sanitize-html": "^2.18.2",
     "tailwindcss": "^4.1.11"
   },
   "devDependencies": {
@@ -76,7 +76,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "typescript": "^5.8.3",
-    "vite": "^6.4.4",
+    "vite": "^6.4.6",
     "vitest": "^4.1.8"
   },
   "overrides": {
@@ -85,6 +85,7 @@
     },
     "minimatch@^10.2.5": "^11.0.1",
     "minimatch@^9.0.3": "^11.0.1",
-    "tar": "^8.0.0"
+    "tar": "^8.0.0",
+    "semver@~7.7.3": "^7.8.6"
   }
 }
