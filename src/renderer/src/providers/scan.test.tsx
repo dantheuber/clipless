@@ -64,6 +64,45 @@ afterEach(() => {
 });
 
 describe('ScanIndexProvider', () => {
+  it('reloads all config and cached scans when storage becomes ready', async () => {
+    let storageReady = () => {};
+    const unsubscribe = vi.fn();
+    api().onStorageReady.mockImplementation((cb: () => void) => {
+      storageReady = cb;
+      return unsubscribe;
+    });
+    api().searchTermsGetAll.mockResolvedValue([]);
+    let index: ReturnType<typeof useScanIndex> | null = null;
+    function Probe() {
+      index = useScanIndex();
+      return <Row clip={clip('a', 'host 10.0.0.1')} />;
+    }
+    const { unmount } = render(
+      <ScanIndexProvider>
+        <Probe />
+      </ScanIndexProvider>
+    );
+    await flush();
+    expect(screen.getByTestId('row-a')).toHaveTextContent('none');
+
+    const tool = { id: 't', name: 'T', url: 'https://x/{ip}', captureGroups: ['ip'] };
+    const template = { id: 'p', name: 'P', content: '{ip}' };
+    api().searchTermsGetAll.mockResolvedValue([ipTerm]);
+    api().quickToolsGetAll.mockResolvedValue([tool]);
+    api().templatesGetAll.mockResolvedValue([template]);
+    api().groupColoursGet.mockResolvedValue({ ip: 7 });
+    await act(async () => storageReady());
+
+    expect(screen.getByTestId('row-a')).toHaveTextContent('chips:1');
+    expect(index!.terms).toEqual([ipTerm]);
+    expect(index!.tools).toEqual([tool]);
+    expect(index!.templates).toEqual([template]);
+    expect(index!.groupColours).toEqual({ ip: 7 });
+    expect(index!.slotFor('ip')).toBe(7);
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
   it('loads the search terms once and subscribes to config changes', async () => {
     render(
       <ScanIndexProvider>

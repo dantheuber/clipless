@@ -32,11 +32,20 @@ export const StatusBar: React.FC<StatusBarProps> = ({ onOpenSettings }) => {
   const [update, setUpdate] = useState<UpdateState>({ status: 'idle' });
 
   useEffect(() => {
-    window.api
-      .storageGetSettings()
-      .then((settings: UserSettings) => setHotkeys(settings?.hotkeys))
-      .catch((error) => console.error('Failed to read hotkeys for the status bar:', error));
-    return window.api.onSettingsUpdated((settings: UserSettings) => setHotkeys(settings?.hotkeys));
+    const loadHotkeys = () =>
+      window.api
+        .storageGetSettings()
+        .then((settings: UserSettings) => setHotkeys(settings?.hotkeys))
+        .catch((error) => console.error('Failed to read hotkeys for the status bar:', error));
+    loadHotkeys();
+    const unsubscribeSettings = window.api.onSettingsUpdated((settings: UserSettings) =>
+      setHotkeys(settings?.hotkeys)
+    );
+    const unsubscribeStorage = window.api.onStorageReady?.(loadHotkeys);
+    return () => {
+      unsubscribeSettings();
+      unsubscribeStorage?.();
+    };
   }, []);
 
   useEffect(() => {
