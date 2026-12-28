@@ -30,24 +30,36 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   // and the settings-updated relay would delete clips (#231); sent with the saved limit,
   // it would put that back after the main process had already saved the new one.
   const inFlight = useRef(new Map<string, Promise<unknown>>());
+  // The reload in progress, if any. A commit waits for it before it reads the snapshot it
+  // patches and sends. Without the wait, a change made after storage-ready but before the
+  // reload resolves would send the startup defaults the first read returned, and the main
+  // process, done loading by then, would save them over every stored preference.
+  const reloading = useRef<Promise<void> | null>(null);
 
   const setSettings = useCallback((next: UserSettings) => {
     settingsRef.current = next;
     setSettingsState(next);
   }, []);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(() => {
     setLoadError(null);
-    try {
-      const loaded = await window.api.storageGetSettings();
-      // Reflect the real login-item state so the toggle cannot drift from what happens
-      // at boot; null means the OS does not manage it here (Linux, dev builds).
-      const osAutoStart = await window.api.getAutoStartState();
-      if (typeof osAutoStart === 'boolean') loaded.autoStart = osAutoStart;
-      setSettings(loaded);
-    } catch (error) {
-      setLoadError(errorText(error));
-    }
+    const load = async () => {
+      try {
+        const loaded = await window.api.storageGetSettings();
+        // Reflect the real login-item state so the toggle cannot drift from what happens
+        // at boot; null means the OS does not manage it here (Linux, dev builds).
+        const osAutoStart = await window.api.getAutoStartState();
+        if (typeof osAutoStart === 'boolean') loaded.autoStart = osAutoStart;
+        setSettings(loaded);
+      } catch (error) {
+        setLoadError(errorText(error));
+      }
+    };
+    const pending: Promise<void> = load().then(() => {
+      if (reloading.current === pending) reloading.current = null;
+    });
+    reloading.current = pending;
+    return pending;
   }, [setSettings]);
 
   // Opened while storage is still loading, the first read returns startup defaults. send()
@@ -106,9 +118,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
    */
   const send = useCallback(async (patch: Partial<UserSettings>, confirmedClips?: ClipCounts) => {
     for (;;) {
-      const waits = [...inFlight.current]
+      const waits: Promise<unknown>[] = [...inFlight.current]
         .filter(([key]) => !(key in patch))
         .map(([, answer]) => answer);
+      // A storage-ready that arrives during the wait starts a reload; the snapshot must
+      // come from after it, or the write would carry the defaults it replaces.
+      if (reloading.current) waits.push(reloading.current);
       if (waits.length === 0) break;
       await Promise.all(waits);
     }
@@ -124,6 +139,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       keys: string[],
       options: CommitOptions = {}
     ): Promise<SettingsApplyResult> => {
+      // Take the snapshot after a pending reload, so the control, the write, and undo
+      // all start from the loaded settings rather than the startup defaults. Before the
+      // first load there is nothing to patch, and the commit is refused at once.
+      if (settingsRef.current && reloading.current) await reloading.current;
       const previous = settingsRef.current;
       if (!previous) return { ok: false, failed: [], message: 'settings are not loaded' };
 

@@ -140,6 +140,44 @@ describe('SettingsProvider', () => {
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 
+  it('holds a change made while the storage-ready reload is pending until it carries the saved settings', async () => {
+    const defaults: UserSettings = { ...stored, theme: 'system', alwaysOnTop: false };
+    const saved: UserSettings = { ...stored, theme: 'dark', alwaysOnTop: true };
+    let storageReady: (() => void) | undefined;
+    api().onStorageReady.mockImplementation((cb: () => void) => {
+      storageReady = cb;
+      return () => {};
+    });
+    let resolveSaved: ((s: UserSettings) => void) | undefined;
+    api()
+      .storageGetSettings.mockResolvedValueOnce(defaults)
+      .mockImplementationOnce(
+        () => new Promise<UserSettings>((resolve) => (resolveSaved = resolve))
+      );
+
+    await mount();
+    storageReady?.();
+    await flush();
+    expect(api().storageGetSettings).toHaveBeenCalledTimes(2);
+    expect(resolveSaved).toBeDefined();
+
+    // Toggle while the reload is still waiting on the main process
+    fireEvent.click(screen.getByText('startMinimized'));
+    await flush();
+    expect(api().settingsChanged).not.toHaveBeenCalled();
+
+    await act(async () => resolveSaved?.({ ...saved }));
+    expect(api().settingsChanged).toHaveBeenCalledTimes(1);
+    expect(api().settingsChanged).toHaveBeenLastCalledWith({ ...saved, startMinimized: true });
+    expect(screen.getByTestId('value-startMinimized')).toHaveTextContent('true');
+    expect(screen.getByTestId('value-alwaysOnTop')).toHaveTextContent('true');
+
+    // Undo goes back to the saved value, not the default the window first showed
+    fireEvent.click(screen.getByText('undo'));
+    await flush();
+    expect(api().settingsChanged).toHaveBeenLastCalledWith({ ...saved });
+  });
+
   it('shows the load failure inline with a retry', async () => {
     api().storageGetSettings.mockRejectedValueOnce('disk gone');
     await mount();
