@@ -50,8 +50,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     }
   }, [setSettings]);
 
+  // Opened while storage is still loading, the first read returns startup defaults. send()
+  // writes the whole snapshot, so reload from the real settings once the main process says
+  // they are ready, or the first toggle would replace every saved preference with a default.
   useEffect(() => {
     reload();
+    return window.api.onStorageReady?.(reload);
   }, [reload]);
 
   const clearTimers = useCallback((keys: string[]) => {

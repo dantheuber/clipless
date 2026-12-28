@@ -83,13 +83,18 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const mount = async () => {
-  render(
+const mountAndReturn = async () => {
+  const result = render(
     <SettingsProvider>
       <Shell />
     </SettingsProvider>
   );
   await flush();
+  return result;
+};
+
+const mount = async () => {
+  await mountAndReturn();
 };
 
 describe('previousPatch', () => {
@@ -107,6 +112,32 @@ describe('SettingsProvider', () => {
     await mount();
     expect(api().storageGetSettings).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('value-autoStart')).toHaveTextContent('true');
+  });
+
+  it('reloads on storage-ready so a window opened early does not save startup defaults', async () => {
+    const defaults: UserSettings = { ...stored, theme: 'system', alwaysOnTop: false };
+    const saved: UserSettings = { ...stored, theme: 'dark', alwaysOnTop: true };
+    let storageReady: (() => void) | undefined;
+    const unsubscribe = vi.fn();
+    api().onStorageReady.mockImplementation((cb: () => void) => {
+      storageReady = cb;
+      return unsubscribe;
+    });
+    api().storageGetSettings.mockResolvedValueOnce(defaults).mockResolvedValue(saved);
+
+    const { unmount } = await mountAndReturn();
+    expect(screen.getByTestId('value-alwaysOnTop')).toHaveTextContent('false');
+    expect(storageReady).toBeDefined();
+
+    await act(async () => storageReady?.());
+    expect(api().storageGetSettings).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('value-alwaysOnTop')).toHaveTextContent('true');
+
+    fireEvent.click(screen.getByText('startMinimized'));
+    expect(api().settingsChanged).toHaveBeenLastCalledWith({ ...saved, startMinimized: true });
+
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 
   it('shows the load failure inline with a retry', async () => {
