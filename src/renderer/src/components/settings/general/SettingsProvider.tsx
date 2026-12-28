@@ -7,6 +7,7 @@ import {
   previousPatch,
   type CommitOptions,
   type RowStatus,
+  type SettingsEdit,
   type SettingsStore,
 } from './useSetting';
 import { errorText } from '../../../utils/errorText';
@@ -133,18 +134,23 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       : window.api.settingsChanged(next);
   }, []);
 
-  const commit = useCallback(
+  const edit = useCallback(
     async (
-      patch: Partial<UserSettings>,
-      keys: string[],
+      plan: (current: UserSettings) => SettingsEdit | null,
       options: CommitOptions = {}
-    ): Promise<SettingsApplyResult> => {
+    ): Promise<SettingsApplyResult | null> => {
       // Take the snapshot after a pending reload, so the control, the write, and undo
       // all start from the loaded settings rather than the startup defaults. Before the
       // first load there is nothing to patch, and the commit is refused at once.
       if (settingsRef.current && reloading.current) await reloading.current;
       const previous = settingsRef.current;
       if (!previous) return { ok: false, failed: [], message: 'settings are not loaded' };
+      // The plan runs on that snapshot too. A nested object built from the stale one
+      // (the hotkey map) would otherwise replace everything the reload put in it.
+      const planned = plan(previous);
+      if (!planned) return null;
+      const { patch, keys } = planned;
+      const undoOption = planned.undo ?? options.undo;
 
       clearTimers(keys);
       setSettings({ ...previous, ...patch });
@@ -181,12 +187,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         mark(keys, null);
       } else if (accepted) {
         const undo =
-          options.undo === false
+          undoOption === false
             ? undefined
-            : typeof options.undo === 'function'
-              ? options.undo
+            : typeof undoOption === 'function'
+              ? undoOption
               : () =>
-                  commit(previousPatch(previous, patch), keys, {
+                  edit(() => ({ patch: previousPatch(previous, patch), keys }), {
                     undo: false,
                     accept: options.accept,
                   });
@@ -207,7 +213,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         mark(keys, {
           kind: 'error',
           message: result.message,
-          retry: options.retry ?? (() => commit(patch, keys, options)),
+          // Retry sends the write as planned: what the user saw refused, not a new plan.
+          retry: options.retry ?? (() => edit(() => ({ patch, keys }), options)),
         });
       }
       return result;
@@ -215,9 +222,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     [clearTimers, mark, schedule, send, setSettings]
   );
 
+  const commit = useCallback(
+    (patch: Partial<UserSettings>, keys: string[], options: CommitOptions = {}) =>
+      // The plan always returns an edit, so the answer is never null
+      edit(() => ({ patch, keys }), options) as Promise<SettingsApplyResult>,
+    [edit]
+  );
+
   const store = useMemo<SettingsStore>(
-    () => ({ settings, loadError, reload, statuses, commit, setStatus }),
-    [settings, loadError, reload, statuses, commit, setStatus]
+    () => ({ settings, loadError, reload, statuses, commit, edit, setStatus }),
+    [settings, loadError, reload, statuses, commit, edit, setStatus]
   );
 
   return <SettingsContext.Provider value={store}>{children}</SettingsContext.Provider>;

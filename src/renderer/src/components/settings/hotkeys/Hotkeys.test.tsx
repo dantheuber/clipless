@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, cleanup, within } from '@testing-library/react';
-import type { HotkeySettings, SettingsApplyResult } from '../../../../../shared/types';
+import type {
+  HotkeySettings,
+  SettingsApplyResult,
+  UserSettings,
+} from '../../../../../shared/types';
 import { ToastProvider } from '../../Toast';
 import { SettingsProvider } from '../general/SettingsProvider';
 import { Hotkeys } from './Hotkeys';
@@ -257,6 +261,58 @@ describe('Hotkeys', () => {
     expect(screen.getByText('Loading')).toBeInTheDocument();
     expect(error).toHaveBeenCalledWith('Failed to read the hotkey defaults:', expect.any(Error));
     error.mockRestore();
+  });
+
+  it('plans a master toggle made during the storage-ready reload from the saved shortcuts', async () => {
+    // Opened while storage was loading: the first read is the startup defaults, so every
+    // row shows a default key. The saved map has a custom key and a row turned off.
+    const saved: HotkeySettings = {
+      ...defaults,
+      enabled: false,
+      focusWindow: { enabled: true, key: 'CommandOrControl+Shift+K' },
+      quickClip2: { enabled: false, key: 'CommandOrControl+Shift+2' },
+    };
+    let storageReady: (() => void) | undefined;
+    api().onStorageReady.mockImplementation((cb: () => void) => {
+      storageReady = cb;
+      return () => {};
+    });
+    let resolveSaved: ((s: UserSettings) => void) | undefined;
+    const base = { maxClips: 100, startMinimized: false, autoStart: false };
+    api()
+      .storageGetSettings.mockResolvedValueOnce({ ...base, hotkeys: { ...defaults } })
+      .mockImplementationOnce(
+        () => new Promise<UserSettings>((resolve) => (resolveSaved = resolve))
+      );
+    render(
+      <ToastProvider>
+        <SettingsProvider>
+          <Hotkeys />
+        </SettingsProvider>
+      </ToastProvider>
+    );
+    await flush();
+    expect(screen.getByTestId('keys-focusWindow')).toHaveTextContent('Ctrl+Shift+V');
+
+    storageReady?.();
+    await flush();
+    expect(resolveSaved).toBeDefined();
+
+    // Turn the master on while the reload is still waiting on the main process
+    fireEvent.click(screen.getByTestId('toggle-hotkeys'));
+    await flush();
+    expect(api().settingsChanged).not.toHaveBeenCalled();
+
+    await act(async () => resolveSaved?.({ ...base, hotkeys: saved }));
+    expect(api().settingsChanged).toHaveBeenCalledTimes(1);
+    expect(lastHotkeys()).toEqual({ ...saved, enabled: true });
+    expect(screen.getByTestId('keys-focusWindow')).toHaveTextContent('Ctrl+Shift+K');
+    expect(screen.getByTestId('status-hk:enabled')).toHaveTextContent('saved');
+
+    // Undo turns the master back off and keeps the saved shortcuts
+    fireEvent.click(within(screen.getByTestId('status-hk:enabled')).getByText('undo'));
+    await flush();
+    expect(lastHotkeys()).toEqual(saved);
   });
 
   it('ignores failures on disabled rows and when the master is off', async () => {

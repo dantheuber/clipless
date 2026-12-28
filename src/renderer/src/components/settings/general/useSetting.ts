@@ -36,6 +36,17 @@ export interface CommitOptions {
   confirmedClips?: ClipCounts;
 }
 
+/**
+ * A change planned over the settings as they are when the write is about to go out: the
+ * patch to send and the status slots it owns.
+ */
+export interface SettingsEdit {
+  patch: Partial<UserSettings>;
+  keys: string[];
+  /** Overrides the undo option when the plan decides it */
+  undo?: CommitOptions['undo'];
+}
+
 export interface SettingsStore {
   /** null until loaded */
   settings: UserSettings | null;
@@ -51,6 +62,16 @@ export interface SettingsStore {
     keys: string[],
     options?: CommitOptions
   ) => Promise<SettingsApplyResult>;
+  /**
+   * Like commit, but the patch is planned from the snapshot the write starts from. Use
+   * it when the patch replaces a whole nested object (the hotkey map) that must be built
+   * from the loaded settings, not from what the control showed before a reload finished.
+   * Resolves to null when the plan returns null (nothing to change).
+   */
+  edit: (
+    plan: (current: UserSettings) => SettingsEdit | null,
+    options?: CommitOptions
+  ) => Promise<SettingsApplyResult | null>;
   setStatus: (key: string, status: RowStatus | null) => void;
 }
 
