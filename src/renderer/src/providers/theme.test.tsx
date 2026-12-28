@@ -113,6 +113,30 @@ describe('ThemeProvider', () => {
     expect(screen.getByTestId('effective').textContent).toBe('dark');
   });
 
+  it('reloads the theme when storage becomes ready and unsubscribes on unmount', async () => {
+    let storageReady = () => {};
+    const unsubscribe = vi.fn();
+    window.api.onStorageReady = vi.fn((cb) => {
+      storageReady = cb;
+      return unsubscribe;
+    });
+    const { unmount } = render(
+      <ThemeProvider>
+        <ThemeDisplay />
+      </ThemeProvider>
+    );
+    await act(async () => {});
+    expect(screen.getByTestId('theme')).toHaveTextContent('system');
+
+    vi.mocked(window.api.storageGetSettings).mockResolvedValue({ theme: 'dark' } as never);
+    await act(async () => storageReady());
+    expect(screen.getByTestId('theme')).toHaveTextContent('dark');
+    expect(document.body).toHaveClass('dark');
+    expect(window.api.storageSaveSettings).not.toHaveBeenCalled();
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
   it('handles theme loading error by defaulting to system', async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (window.api as any).storageGetSettings = vi.fn().mockRejectedValue(new Error('fail'));

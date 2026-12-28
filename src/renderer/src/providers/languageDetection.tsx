@@ -48,15 +48,14 @@ export const useLanguageDetection = (): LanguageDetectionContextType =>
 
 export function LanguageDetectionProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<LanguageDetectionSettings>(defaultSettings);
-  const [isInitiallyLoading, setIsInitiallyLoading] = useState(true);
+  const [pendingChanges, setPendingChanges] = useState<Partial<LanguageDetectionSettings> | null>(
+    null
+  );
 
-  // Load settings from storage on mount
+  // Load settings on mount and again once the background storage load completes.
   useEffect(() => {
     const loadSettings = async () => {
-      if (!window.api) {
-        setIsInitiallyLoading(false);
-        return;
-      }
+      if (!window.api) return;
 
       try {
         const storedSettings = await window.api.storageGetSettings();
@@ -71,30 +70,23 @@ export function LanguageDetectionProvider({ children }: { children: React.ReactN
         }
       } catch (error) {
         console.error('Failed to load language detection settings:', error);
-      } finally {
-        setIsInitiallyLoading(false);
       }
     };
 
     loadSettings();
+    return window.api?.onStorageReady?.(loadSettings);
   }, []);
 
-  // Save settings to storage whenever they change
+  // Only explicit user changes are saved; loading or receiving settings must never write.
   useEffect(() => {
-    if (isInitiallyLoading) return;
+    if (pendingChanges === null) return;
 
     const saveSettings = async () => {
       if (!window.api) return;
 
       try {
-        // Get current settings and merge with language detection settings
-        const currentSettings = (await window.api.storageGetSettings()) || {};
-        const updatedSettings = {
-          ...currentSettings,
-          codeDetectionEnabled: settings.codeDetectionEnabled,
-          showLanguageLabel: settings.showLanguageLabel,
-        };
-        await window.api.storageSaveSettings(updatedSettings);
+        await window.api.storageSaveSettings(pendingChanges);
+        setPendingChanges((current) => (current === pendingChanges ? null : current));
       } catch (error) {
         console.error('Failed to save language detection settings:', error);
       }
@@ -103,7 +95,7 @@ export function LanguageDetectionProvider({ children }: { children: React.ReactN
     // Debounce saves
     const timeoutId = setTimeout(saveSettings, 500);
     return () => clearTimeout(timeoutId);
-  }, [settings, isInitiallyLoading]);
+  }, [pendingChanges]);
 
   // Listen for settings updates from other windows
   useEffect(() => {
@@ -129,12 +121,21 @@ export function LanguageDetectionProvider({ children }: { children: React.ReactN
   /**
    * Update language detection settings
    */
-  const updateSettings = useCallback((newSettings: Partial<LanguageDetectionSettings>) => {
-    setSettings((prevSettings) => ({
-      ...prevSettings,
-      ...newSettings,
-    }));
-  }, []);
+  const updateSettings = useCallback(
+    (newSettings: Partial<LanguageDetectionSettings>) => {
+      const changes: Partial<LanguageDetectionSettings> = {};
+      for (const key of ['codeDetectionEnabled', 'showLanguageLabel'] as const) {
+        if (typeof newSettings[key] === 'boolean' && newSettings[key] !== settings[key]) {
+          changes[key] = newSettings[key];
+        }
+      }
+      if (Object.keys(changes).length === 0) return;
+
+      setSettings((previous) => ({ ...previous, ...changes }));
+      setPendingChanges((previous) => ({ ...previous, ...changes }));
+    },
+    [settings]
+  );
 
   /**
    * Detect the language of a text snippet

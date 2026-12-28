@@ -41,6 +41,16 @@ export interface HotkeysModel {
 
 export const statusKey = (id: HotkeyActionId | 'enabled'): string => `hk:${id}`;
 
+interface Planned {
+  next: HotkeySettings;
+  changed: (HotkeyActionId | 'enabled')[];
+  /** Whether the saved status offers undo; default true */
+  undo?: boolean;
+}
+
+/** A change over the current map and the defaults; null when there is nothing to do */
+type Plan = (current: HotkeySettings, base: HotkeySettings) => Planned | null;
+
 /**
  * The Hotkeys tab's model over the settings store. Every write goes through
  * settings-changed and "saved" means the shortcut is registered: a row whose accelerator
@@ -48,7 +58,7 @@ export const statusKey = (id: HotkeyActionId | 'enabled'): string => `hk:${id}`;
  * writes both rows at once and rolls both back when either registration fails.
  */
 export function useHotkeys(platform: string): HotkeysModel {
-  const { settings, statuses, commit, setStatus } = useSettingsStore();
+  const { settings, statuses, edit, setStatus } = useSettingsStore();
   const [defaults, setDefaults] = useState<HotkeySettings | null>(null);
 
   useEffect(() => {
@@ -64,32 +74,58 @@ export function useHotkeys(platform: string): HotkeysModel {
   }, [defaults, settings]);
 
   /**
-   * Write a hotkey map. The changed rows own the statuses and roll back when any of their
-   * accelerators failed; other rows whose accelerator failed are told on their own slot.
+   * Write a hotkey map. The map is planned from the settings the store writes on top of,
+   * not from the rows as displayed: the store waits out a pending storage-ready reload
+   * first, and a map built from the startup defaults the window showed before that
+   * reload would replace every saved shortcut. The changed rows own the statuses and roll
+   * back when any of their accelerators failed; other rows whose accelerator failed are
+   * told on their own slot.
    */
   const write = useCallback(
-    async (next: HotkeySettings, changed: (HotkeyActionId | 'enabled')[], undo = true) => {
-      const keysOf = (ids: (HotkeyActionId | 'enabled')[]) =>
-        ids.filter((id): id is HotkeyActionId => id !== 'enabled').map((id) => next[id].key);
-      const mine = keysOf(changed);
-      const result = await commit({ hotkeys: next }, changed.map(statusKey), {
-        undo,
-        accept: (r) => !r.failed.some((f) => mine.some((k) => sameAccelerator(f, k, platform))),
-      });
-      if (!next.enabled) return;
-      for (const row of HOTKEY_ROWS) {
-        if (changed.includes(row.id)) continue;
-        const key = next[row.id].key;
-        if (next[row.id].enabled && result.failed.some((f) => sameAccelerator(f, key, platform))) {
-          setStatus(statusKey(row.id), {
-            kind: 'error',
-            message: 'the system refused this shortcut',
-            retry: () => write(next, [row.id], false),
-          });
+    async (base: HotkeySettings, make: Plan): Promise<number> => {
+      let planned: Planned | null = null;
+      const result = await edit(
+        (current) => {
+          planned = make({ ...base, ...(current.hotkeys ?? {}) }, base);
+          if (!planned) return null;
+          return {
+            patch: { hotkeys: planned.next },
+            keys: planned.changed.map(statusKey),
+            undo: planned.undo ?? true,
+          };
+        },
+        {
+          accept: (r) => {
+            const { next, changed } = planned as Planned;
+            const mine = changed
+              .filter((id): id is HotkeyActionId => id !== 'enabled')
+              .map((id) => next[id].key);
+            return !r.failed.some((f) => mine.some((k) => sameAccelerator(f, k, platform)));
+          },
+        }
+      );
+      if (!result || !planned) return 0;
+      const { next, changed } = planned as Planned;
+      if (next.enabled) {
+        for (const row of HOTKEY_ROWS) {
+          if (changed.includes(row.id)) continue;
+          const key = next[row.id].key;
+          if (
+            next[row.id].enabled &&
+            result.failed.some((f) => sameAccelerator(f, key, platform))
+          ) {
+            setStatus(statusKey(row.id), {
+              kind: 'error',
+              message: 'the system refused this shortcut',
+              // The same map again, so the retry re-registers what was refused
+              retry: () => write(base, () => ({ next, changed: [row.id], undo: false })),
+            });
+          }
         }
       }
+      return changed.length;
     },
-    [commit, platform, setStatus]
+    [edit, platform, setStatus]
   );
 
   /**
@@ -97,17 +133,9 @@ export function useHotkeys(platform: string): HotkeysModel {
    * before both have loaded, which is also when the rows first render.
    */
   const change = useCallback(
-    async (
-      make: (
-        current: HotkeySettings,
-        base: HotkeySettings
-      ) => { next: HotkeySettings; changed: (HotkeyActionId | 'enabled')[]; undo?: boolean } | null
-    ): Promise<number> => {
+    async (make: Plan): Promise<number> => {
       if (!hotkeys || !defaults) return 0;
-      const plan = make(hotkeys, defaults);
-      if (!plan) return 0;
-      await write(plan.next, plan.changed, plan.undo ?? true);
-      return plan.changed.length;
+      return write(defaults, make);
     },
     [hotkeys, defaults, write]
   );

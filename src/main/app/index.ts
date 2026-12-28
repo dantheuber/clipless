@@ -8,6 +8,7 @@ import { setupMainIPC } from '../ipc';
 import {
   initializeWindowSystem,
   getMainWindow,
+  getSettingsWindow,
   syncWindowBoundsWithSetting,
   applyRememberPositionSetting,
 } from '../window';
@@ -61,6 +62,13 @@ export async function initializeApp(): Promise<void> {
 
       // Notify renderer that storage data is ready for re-fetching
       mainWindow.webContents.send('storage-ready');
+    }
+
+    // A Settings window opened during the load holds startup defaults, and its saves send
+    // the whole snapshot. Tell it to reload before it can write those defaults back.
+    const settingsWindow = getSettingsWindow();
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('storage-ready');
     }
 
     // Reconcile OS login-item state with persisted setting

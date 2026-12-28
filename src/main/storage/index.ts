@@ -481,6 +481,11 @@ class SecureStorage {
     }
     this.assertNotClearing();
 
+    // Renderer reads return defaults during startup; never persist those over stored preferences.
+    if (!this.isBackgroundLoadComplete) {
+      throw new Error('Storage has not finished loading');
+    }
+
     this.settings = mergeSettings(this.settings, settings);
     await this.saveSettingsData();
   }

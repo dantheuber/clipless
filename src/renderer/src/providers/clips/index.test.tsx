@@ -60,18 +60,17 @@ const mount = (children: React.ReactNode = <Probe />) =>
 
 const api = () => window.api as unknown as Record<string, ReturnType<typeof vi.fn>>;
 
-let storageReady: (() => void) | null = null;
+const storageReadyListeners = new Set<() => void>();
+const storageReady = () => storageReadyListeners.forEach((listener) => listener());
 
 beforeEach(() => {
-  storageReady = null;
+  storageReadyListeners.clear();
   api().storageGetClipsSnapshot.mockReset().mockResolvedValue(failed());
   api()
     .onStorageReady.mockReset()
     .mockImplementation((cb: () => void) => {
-      storageReady = cb;
-      return () => {
-        storageReady = null;
-      };
+      storageReadyListeners.add(cb);
+      return () => storageReadyListeners.delete(cb);
     });
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -566,13 +565,6 @@ describe('ClipsProvider clips captured during startup', () => {
   });
 
   it('keeps a clip copied while the background load is pending above the reloaded history', async () => {
-    let storageReady: (() => void) | null = null;
-    api().onStorageReady.mockImplementation((cb: () => void) => {
-      storageReady = cb;
-      return () => {
-        storageReady = null;
-      };
-    });
     const { result } = mountProbe();
     await flush();
     await act(async () => {
@@ -608,13 +600,6 @@ describe('ClipsProvider clips captured during startup', () => {
   ])(
     'keeps a clip copied while two startup loads overlap and both complete, %s',
     async (_order, resolveOrder) => {
-      let storageReady: (() => void) | null = null;
-      api().onStorageReady.mockImplementation((cb: () => void) => {
-        storageReady = cb;
-        return () => {
-          storageReady = null;
-        };
-      });
       // The background load finishes between the mount load's two round trips, so the
       // storage-ready reload starts while the mount load is still waiting on its snapshot
       const pendingLoads: ((snapshot: StoredClipsSnapshot) => void)[] = [];

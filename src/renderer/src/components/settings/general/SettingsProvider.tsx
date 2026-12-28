@@ -7,6 +7,7 @@ import {
   previousPatch,
   type CommitOptions,
   type RowStatus,
+  type SettingsEdit,
   type SettingsStore,
 } from './useSetting';
 import { errorText } from '../../../utils/errorText';
@@ -30,28 +31,44 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   // and the settings-updated relay would delete clips (#231); sent with the saved limit,
   // it would put that back after the main process had already saved the new one.
   const inFlight = useRef(new Map<string, Promise<unknown>>());
+  // The reload in progress, if any. A commit waits for it before it reads the snapshot it
+  // patches and sends. Without the wait, a change made after storage-ready but before the
+  // reload resolves would send the startup defaults the first read returned, and the main
+  // process, done loading by then, would save them over every stored preference.
+  const reloading = useRef<Promise<void> | null>(null);
 
   const setSettings = useCallback((next: UserSettings) => {
     settingsRef.current = next;
     setSettingsState(next);
   }, []);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(() => {
     setLoadError(null);
-    try {
-      const loaded = await window.api.storageGetSettings();
-      // Reflect the real login-item state so the toggle cannot drift from what happens
-      // at boot; null means the OS does not manage it here (Linux, dev builds).
-      const osAutoStart = await window.api.getAutoStartState();
-      if (typeof osAutoStart === 'boolean') loaded.autoStart = osAutoStart;
-      setSettings(loaded);
-    } catch (error) {
-      setLoadError(errorText(error));
-    }
+    const load = async () => {
+      try {
+        const loaded = await window.api.storageGetSettings();
+        // Reflect the real login-item state so the toggle cannot drift from what happens
+        // at boot; null means the OS does not manage it here (Linux, dev builds).
+        const osAutoStart = await window.api.getAutoStartState();
+        if (typeof osAutoStart === 'boolean') loaded.autoStart = osAutoStart;
+        setSettings(loaded);
+      } catch (error) {
+        setLoadError(errorText(error));
+      }
+    };
+    const pending: Promise<void> = load().then(() => {
+      if (reloading.current === pending) reloading.current = null;
+    });
+    reloading.current = pending;
+    return pending;
   }, [setSettings]);
 
+  // Opened while storage is still loading, the first read returns startup defaults. send()
+  // writes the whole snapshot, so reload from the real settings once the main process says
+  // they are ready, or the first toggle would replace every saved preference with a default.
   useEffect(() => {
     reload();
+    return window.api.onStorageReady?.(reload);
   }, [reload]);
 
   const clearTimers = useCallback((keys: string[]) => {
@@ -102,9 +119,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
    */
   const send = useCallback(async (patch: Partial<UserSettings>, confirmedClips?: ClipCounts) => {
     for (;;) {
-      const waits = [...inFlight.current]
+      const waits: Promise<unknown>[] = [...inFlight.current]
         .filter(([key]) => !(key in patch))
         .map(([, answer]) => answer);
+      // A storage-ready that arrives during the wait starts a reload; the snapshot must
+      // come from after it, or the write would carry the defaults it replaces.
+      if (reloading.current) waits.push(reloading.current);
       if (waits.length === 0) break;
       await Promise.all(waits);
     }
@@ -114,14 +134,23 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       : window.api.settingsChanged(next);
   }, []);
 
-  const commit = useCallback(
+  const edit = useCallback(
     async (
-      patch: Partial<UserSettings>,
-      keys: string[],
+      plan: (current: UserSettings) => SettingsEdit | null,
       options: CommitOptions = {}
-    ): Promise<SettingsApplyResult> => {
+    ): Promise<SettingsApplyResult | null> => {
+      // Take the snapshot after a pending reload, so the control, the write, and undo
+      // all start from the loaded settings rather than the startup defaults. Before the
+      // first load there is nothing to patch, and the commit is refused at once.
+      if (settingsRef.current && reloading.current) await reloading.current;
       const previous = settingsRef.current;
       if (!previous) return { ok: false, failed: [], message: 'settings are not loaded' };
+      // The plan runs on that snapshot too. A nested object built from the stale one
+      // (the hotkey map) would otherwise replace everything the reload put in it.
+      const planned = plan(previous);
+      if (!planned) return null;
+      const { patch, keys } = planned;
+      const undoOption = planned.undo ?? options.undo;
 
       clearTimers(keys);
       setSettings({ ...previous, ...patch });
@@ -158,12 +187,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         mark(keys, null);
       } else if (accepted) {
         const undo =
-          options.undo === false
+          undoOption === false
             ? undefined
-            : typeof options.undo === 'function'
-              ? options.undo
+            : typeof undoOption === 'function'
+              ? undoOption
               : () =>
-                  commit(previousPatch(previous, patch), keys, {
+                  edit(() => ({ patch: previousPatch(previous, patch), keys }), {
                     undo: false,
                     accept: options.accept,
                   });
@@ -184,7 +213,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         mark(keys, {
           kind: 'error',
           message: result.message,
-          retry: options.retry ?? (() => commit(patch, keys, options)),
+          // Retry sends the write as planned: what the user saw refused, not a new plan.
+          retry: options.retry ?? (() => edit(() => ({ patch, keys }), options)),
         });
       }
       return result;
@@ -192,9 +222,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     [clearTimers, mark, schedule, send, setSettings]
   );
 
+  const commit = useCallback(
+    (patch: Partial<UserSettings>, keys: string[], options: CommitOptions = {}) =>
+      // The plan always returns an edit, so the answer is never null
+      edit(() => ({ patch, keys }), options) as Promise<SettingsApplyResult>,
+    [edit]
+  );
+
   const store = useMemo<SettingsStore>(
-    () => ({ settings, loadError, reload, statuses, commit, setStatus }),
-    [settings, loadError, reload, statuses, commit, setStatus]
+    () => ({ settings, loadError, reload, statuses, commit, edit, setStatus }),
+    [settings, loadError, reload, statuses, commit, edit, setStatus]
   );
 
   return <SettingsContext.Provider value={store}>{children}</SettingsContext.Provider>;

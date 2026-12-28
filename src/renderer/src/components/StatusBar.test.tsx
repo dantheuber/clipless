@@ -50,6 +50,26 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('StatusBar', () => {
+  it('reloads hotkey hints when storage becomes ready and unsubscribes on unmount', async () => {
+    let storageReady = () => {};
+    const unsubscribe = vi.fn();
+    api().onStorageReady.mockImplementation((cb: () => void) => {
+      storageReady = cb;
+      return unsubscribe;
+    });
+    api().storageGetSettings.mockResolvedValueOnce({ hotkeys: { enabled: false } });
+    const { unmount } = render(<StatusBar />);
+    await act(async () => {});
+    expect(screen.getByTestId('quick-look-button').title).toBe('Quick look on the newest clip');
+
+    await act(async () => storageReady());
+    expect(screen.getByTestId('quick-look-button').title).toBe(
+      'Quick look on the newest clip (Ctrl+Shift+T)'
+    );
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the counts with their words', async () => {
     render(<StatusBar />);
     await act(async () => {});

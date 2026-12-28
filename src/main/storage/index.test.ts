@@ -555,6 +555,40 @@ describe('SecureStorage.flush', () => {
 });
 
 describe('SecureStorage settings', () => {
+  it('refuses a startup settings save without replacing the stored preferences', async () => {
+    let finishSettings!: (settings: unknown) => void;
+    const pendingSettings = new Promise((resolve) => (finishSettings = resolve));
+    serveDomains({ settings: () => pendingSettings });
+    const loaded = new Promise<void>((resolve) => storage.setOnBackgroundLoadComplete(resolve));
+
+    const defaults = await storage.getSettings();
+    expect(storage.getLoadState().complete).toBe(false);
+    await expect(storage.saveSettings({ ...defaults, codeDetectionEnabled: true })).rejects.toThrow(
+      /not finished loading/
+    );
+    expect(await storage.getSettings()).toEqual(defaults);
+    expect(fileOperations.saveEncryptedJson).not.toHaveBeenCalled();
+
+    finishSettings({ theme: 'dark', codeDetectionEnabled: false, showLanguageLabel: false });
+    await loaded;
+    expect(await storage.getSettings()).toMatchObject({
+      theme: 'dark',
+      codeDetectionEnabled: false,
+      showLanguageLabel: false,
+    });
+    expect(fileOperations.saveEncryptedJson).not.toHaveBeenCalled();
+
+    await storage.saveSettings({ showLanguageLabel: true });
+    expect(fileOperations.saveEncryptedJson).toHaveBeenCalledWith(
+      expect.objectContaining({
+        theme: 'dark',
+        codeDetectionEnabled: false,
+        showLanguageLabel: true,
+      }),
+      expect.stringMatching(/settings\.enc$/)
+    );
+  });
+
   it('persists a settings migration the first time it applies', async () => {
     serveDomains({
       settings: () =>

@@ -22,8 +22,8 @@ import { clipText } from './clips/utils';
 
 /**
  * One scan per clip, in the renderer, with no IPC (spec 17.3). The Quick Clips config
- * (search terms, tools, templates, group colours) loads once and reloads when the main
- * process broadcasts quick-clips-config-changed, which also clears the cache. getScan scans
+ * (search terms, tools, templates, group colours) reloads when storage becomes ready or the
+ * main process broadcasts quick-clips-config-changed, also clearing the cache. getScan scans
  * on a miss or when the clip's text changed, so an edit re-scans exactly one clip. Rows,
  * the reader, the tray and readiness all read the same result.
  *
@@ -123,7 +123,12 @@ export function ScanIndexProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     loadConfig();
-    return window.api.onQuickClipsConfigChanged(loadConfig);
+    const unsubscribeConfig = window.api.onQuickClipsConfigChanged(loadConfig);
+    const unsubscribeStorage = window.api.onStorageReady?.(loadConfig);
+    return () => {
+      unsubscribeConfig();
+      unsubscribeStorage?.();
+    };
   }, [loadConfig]);
 
   const remember = useCallback((id: string, entry: ScanEntry) => {

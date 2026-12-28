@@ -82,6 +82,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
     };
 
     loadTheme();
+    return window.api?.onStorageReady?.(loadTheme);
   }, [updateEffectiveTheme]);
 
   // Listen for settings changes from other windows
